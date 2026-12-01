@@ -62,7 +62,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
     │       ├── controllers.yml     # mgmt_if: br-mgmt, 덮개 절전 무시·IP 포워딩 켬
     │       └── computes.yml        # mgmt_if: enp3s0, 덮개·포워딩 관리 안 함
     ├── vars/
-    │   ├── vault.example.yml       # Vault 비밀값 템플릿 (Slack Webhook, healthchecks.io Ping key)
+    │   ├── vault.example.yml       # Vault 비밀값 템플릿 (Slack Webhook, healthchecks.io Ping key·API key)
     │   └── vault.yml               # 실제 비밀값. 템플릿을 복사해 ansible-vault로 암호화 (커밋 제외)
     ├── playbooks/
     │   ├── base.yml                # 호스트 기본 설정 적용 (base role)
@@ -82,8 +82,8 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
         │       ├── sysctl.yml      # 컨트롤러: net.ipv4.ip_forward=1 (99-forward.conf)
         │       └── chrony.yml      # chrony 설치·실행, NTP 소스 파일
         ├── wifi/                   # Wi-Fi 절전 끔, 자동 연결 무한 재시도 (연결을 끊지 않고 값만 바꿈)
-        ├── net_watchdog/           # 1분마다 업링크 ping → 끊기면 Wi-Fi만 재연결, Slack으로 끊김·복구 알림
-        ├── healthchecks/           # 5분마다 healthchecks.io 핑 (노드 다운·인터넷 끊김 감지)
+        ├── net_watchdog/           # 1분마다 업링크 ping → 끊기면(need-auth 포함) Wi-Fi만 재연결, Slack으로 복구 알림
+        ├── healthchecks/           # 노드별 5분 healthchecks.io 핑, API로 check Period·Grace 설정
         ├── verify_base/tasks/      # base 설정 점검: 호스트명·이름 해석, 절전, ufw, 포워딩 파일, chrony 동기화
         ├── verify_uplink/tasks/    # uplink 점검: Wi-Fi 절전·재시도 값, watchdog·핑 타이머와 마지막 실행 결과
         └── verify_network/tasks/
