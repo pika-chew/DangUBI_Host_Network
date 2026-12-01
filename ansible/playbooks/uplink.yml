@@ -1,12 +1,14 @@
 ---
-# 업링크(Wi-Fi) 안정화 + 감시 (wifi, net_watchdog, healthchecks)
+# 업링크(Wi-Fi) 안정화 + 감시
+#   controllers (os-ctl1~3): wifi, net_watchdog, healthchecks — 끊기면 스스로 다시 연결하고 Slack 으로 알림
+#   computes    (os-cmp1)  : healthchecks 만 — 전원(살아 있는지)만 healthchecks.io 로 확인
 # 비밀값은 vars/vault.yml (ansible-vault 로 암호화, 커밋 제외). 템플릿: vars/vault.example.yml
 # 미리보기: ansible-playbook playbooks/uplink.yml --ask-vault-pass --check --diff --limit os-ctl2
 # 적용:     ansible-playbook playbooks/uplink.yml --ask-vault-pass
 # 🚨 Wi-Fi 연결을 끊거나 NetworkManager 를 재시작하는 태스크는 없다 (Ansible 접속 경로가 Wi-Fi 위의 Tailscale)
 
-- name: Stabilize and monitor uplink
-  hosts: all
+- name: Stabilize, recover and monitor uplink on controllers
+  hosts: controllers
   gather_facts: false
   vars_files:
     - ../vars/vault.yml
@@ -15,5 +17,14 @@
       tags: wifi
     - role: net_watchdog
       tags: watchdog
+    - role: healthchecks
+      tags: healthchecks
+
+- name: Monitor power on computes
+  hosts: computes
+  gather_facts: false
+  vars_files:
+    - ../vars/vault.yml
+  roles:
     - role: healthchecks
       tags: healthchecks

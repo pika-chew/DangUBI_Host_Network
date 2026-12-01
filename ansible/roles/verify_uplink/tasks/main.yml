@@ -1,11 +1,14 @@
 ---
-# uplink.yml (wifi, net_watchdog, healthchecks) 이 적용돼 있는지 점검 (읽기 전용, vault 불필요)
+# uplink.yml 이 적용돼 있는지 점검 (읽기 전용, vault 불필요)
+# Wi-Fi 안정화·watchdog 은 controllers 에만 적용하므로 computes 에서는 건너뛴다
 
 - name: Wi-Fi power save and autoconnect
   ansible.builtin.include_tasks: wifi.yml
+  when: "'controllers' in group_names"
 
 - name: Uplink watchdog timer
   ansible.builtin.include_tasks: watchdog.yml
+  when: "'controllers' in group_names"
 
 - name: healthchecks.io ping timer
   ansible.builtin.include_tasks: healthchecks.yml
