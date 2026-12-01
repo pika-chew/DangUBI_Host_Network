@@ -42,13 +42,19 @@ uplink_ok() {
 }
 
 reconnect() {
-  local state uuid
-  # NetworkManager 장치 상태: 40~90 = 연결 진행 중. 이때 끼어들면 오히려 방해되므로 건너뛴다
+  local fails=$1 state uuid
+  # NetworkManager 장치 상태 (GENERAL.STATE)
+  #   60 = need-auth: 비밀번호 응답을 기다리며 멈춘 상태. NM 은 스스로 빠져나오지 않으므로 바로 재연결한다
+  #        (Wi-Fi 가 흔들린 뒤 handshake 실패 → need-auth → 데스크톱 인증 창 대기로 58시간 끊긴 장애)
+  #   40~90 (60 제외) = 연결 진행 중. 첫 시도 때는 방해하지 않게 건너뛰고,
+  #        다음 재시도 차례(RECONNECT_EVERY 회 뒤)에도 그대로면 멈춘 것으로 보고 재연결한다
   state=$(nmcli -g GENERAL.STATE device show "$IFACE" 2>/dev/null | cut -d' ' -f1)
-  if [[ $state =~ ^[0-9]+$ ]] && (( state >= 40 && state < 100 )); then
+  if [[ $state =~ ^[0-9]+$ ]] && (( state >= 40 && state < 100 && state != 60 )) \
+     && (( fails < FAIL_THRESHOLD + RECONNECT_EVERY )); then
     log "reconnect skipped: $IFACE is activating (state $state)"
     return 1
   fi
+  [[ $state == 60 ]] && log "$IFACE is stuck in need-auth, forcing reconnect with stored secrets"
   # 이름 대신 UUID 로 가리킨다 (nmcli -g 는 이름의 ':' '\' 를 이스케이프함)
   uuid=$(nmcli -g GENERAL.CON-UUID device show "$IFACE" 2>/dev/null)
   if [[ -n $uuid ]]; then
@@ -85,7 +91,7 @@ if (( fails == FAIL_THRESHOLD )); then
 fi
 
 if (( fails >= FAIL_THRESHOLD && (fails - FAIL_THRESHOLD) % RECONNECT_EVERY == 0 )); then
-  if reconnect; then
+  if reconnect "$fails"; then
     echo $(( $(read_num "$STATE_DIR/reconnects") + 1 )) > "$STATE_DIR/reconnects"
   fi
 fi
