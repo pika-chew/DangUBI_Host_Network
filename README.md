@@ -152,7 +152,7 @@ Wi-Fi가 자주 끊기는 문제를 줄이고, 끊기면 스스로 다시 연결
 | role (태그) | 하는 일 |
 |---|---|
 | `wifi` (`wifi`) | 현재 Wi-Fi 프로필에 `802-11-wireless.powersave 2`(절전 끔), `connection.autoconnect-retries 0`(무한 재시도)을 넣고, 지금 연결은 `iw`로 드라이버 절전만 바로 끕니다. NetworkManager 기본값 drop-in(`/etc/NetworkManager/conf.d/99-wifi-powersave-off.conf`)도 둡니다 |
-| `net_watchdog` (`watchdog`) | `net-watchdog.timer`가 1분마다 `uplink_if`로 `1.1.1.1`/`8.8.8.8`에 ping합니다. 연속 3회 실패하면 Slack 경고와 함께 Wi-Fi 프로필만 다시 올리고(`nmcli connection up`), 끊긴 동안 5회마다 다시 시도합니다. `need-auth`로 멈춘 상태면 바로 재연결하고, 연결 진행 중이면 한 번은 기다렸다가 그래도 그대로면 재연결합니다. 복구되면 끊긴 시간과 재연결 횟수를 Slack으로 보냅니다 |
+| `net_watchdog` (`watchdog`) | `net-watchdog.timer`가 1분마다 `uplink_if`로 `1.1.1.1`/`8.8.8.8`에 ping합니다. 연속 3회 실패하면 Slack 경고와 함께 Wi-Fi 프로필만 다시 올리고(`nmcli connection up`), 끊긴 동안 5회마다 다시 시도합니다. `need-auth`로 멈춘 상태면 바로 재연결하고, 연결 진행 중이면 한 번은 기다렸다가 그래도 그대로면 재연결합니다. 복구되면 끊긴 시간, 복구 방법(워치독 재연결/NM 자체 복구), 끊겼을 때 NM 상태, Wi-Fi 이벤트 로그를 Slack 메시지(Block Kit)로 보냅니다 |
 | `healthchecks` (`healthchecks`) | `healthchecks-ping.timer`가 5분마다 `https://hc-ping.com/<ping-key>/<호스트명>?create=1`로 핑합니다. 노드가 꺼지거나 인터넷이 끊겨 Slack을 못 보낼 때는 healthchecks.io가 알립니다 |
 
 - Wi-Fi 연결을 끊거나 NetworkManager를 재시작하는 태스크는 없습니다. 프로필 값은 다음 연결(또는 재부팅)부터 적용됩니다. Ansible 접속 경로가 Wi-Fi 위의 Tailscale이기 때문입니다.
