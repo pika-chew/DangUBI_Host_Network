@@ -2,7 +2,7 @@
 # Managed by Ansible (roles/net_watchdog). 직접 고치지 말고 role 을 고친다.
 #
 # 업링크가 끊겼는지 점검하고, 연속으로 끊겨 있으면 Wi-Fi 장치만 다시 연결한다.
-# - 연속 실패 FAIL_THRESHOLD 회: Slack 경고(인터넷이 끊겨 있으면 실패할 수 있음) + 첫 재연결
+# - 연속 실패 FAIL_THRESHOLD 회: 끊김으로 판단하고 첫 재연결 (끊김 알림은 Alertmanager 담당)
 # - 그 뒤 RECONNECT_EVERY 회마다 재연결 재시도
 # - 복구되면 끊긴 시간, 복구 방법, 끊겼을 때 NM 상태, Wi-Fi 이벤트 로그를 Slack 으로 알림 (python3 로 JSON 생성)
 # 🚨 NetworkManager 재시작, 다른 인터페이스 조작, 재부팅은 하지 않는다.
@@ -161,8 +161,10 @@ log "uplink check failed (${fails} in a row)"
 
 if (( fails == FAIL_THRESHOLD )); then
   # 끊김으로 판단한 순간의 NM 장치 상태. 복구 알림에서 원인 유형(need-auth 등)을 보여준다
+  # 끊김 알림은 보내지 않는다. Alertmanager(HostUplinkDown)가 관리망으로 수집해 실시간으로 알리고,
+  # 끊긴 노드가 직접 보내는 Slack 은 어차피 대부분 도착하지 않는다
   nmcli -g GENERAL.STATE device show "$IFACE" > "$STATE_DIR/nm_state" 2>/dev/null
-  slack ":warning: [${HOST}] ${IFACE} 업링크 끊김 — 연속 ${fails}회 실패, Wi-Fi 재연결 시도"
+  log "uplink down (${fails} in a row, nm state: $(cat "$STATE_DIR/nm_state" 2>/dev/null))"
 fi
 
 if (( fails >= FAIL_THRESHOLD && (fails - FAIL_THRESHOLD) % RECONNECT_EVERY == 0 )); then

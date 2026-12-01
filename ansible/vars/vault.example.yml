@@ -7,7 +7,7 @@
 # vault.yml 은 암호화해도 커밋하지 않는다 (.gitignore).
 # 이 파일을 읽는 플레이북: playbooks/uplink.yml (vars_files)
 
-# Slack Incoming Webhook URL. net_watchdog 이 업링크 끊김·복구를 알린다.
+# Slack Incoming Webhook URL. net_watchdog 이 업링크 복구(원인·로그 포함)를 알린다.
 # 빈 문자열이면 Slack 알림 없이 자가 복구만 한다.
 vault_slack_webhook_url: "https://hooks.slack.com/services/<T...>/<B...>/<secret>"
 
