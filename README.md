@@ -66,7 +66,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
     │   └── vault.yml               # 실제 비밀값. 템플릿을 복사해 ansible-vault로 암호화 (커밋 제외)
     ├── playbooks/
     │   ├── base.yml                # 호스트 기본 설정 적용 (base role)
-    │   ├── uplink.yml              # 업링크 Wi-Fi 안정화·감시 (wifi, net_watchdog, healthchecks role)
+    │   ├── uplink.yml              # 업링크 Wi-Fi 안정화·감시 (controllers: wifi, net_watchdog, healthchecks / computes: healthchecks)
     │   └── verify.yml              # 네트워크·기본 설정·업링크 감시 상태 점검 (읽기 전용)
     └── roles/
         ├── base/                   # 호스트 기본 설정 (현재 수동 구성 상태를 코드로 표현)
@@ -142,10 +142,17 @@ ansible-playbook playbooks/base.yml                                  # 적용
 
 Wi-Fi가 자주 끊기는 문제를 줄이고, 끊기면 스스로 다시 연결하며 알림을 보냅니다.
 
+배경이 된 장애: Wi-Fi가 잠깐 흔들린 뒤(5GHz 비컨 손실, AP 밴드 스티어링) 재접속 중 4-way handshake가 끊기자, NetworkManager가 `need-auth` 상태로 들어가 데스크톱 세션의 인증 창 응답을 기다리며 멈췄습니다. 주말이라 응답할 사람이 없어 약 58시간 끊겼습니다. NM은 이 상태에서 스스로 빠져나오지 않지만, root가 `nmcli connection up`을 실행하면 저장된 비밀번호로 바로 다시 연결됩니다.
+
+| 그룹 | 적용 role | 목적 |
+|---|---|---|
+| `controllers` (os-ctl1~3) | `wifi`, `net_watchdog`, `healthchecks` | 네트워크가 끊기면 되살리고, 살아 있는지도 외부에서 확인 |
+| `computes` (os-cmp1) | `healthchecks` | 전원(살아 있는지)만 외부에서 확인 |
+
 | role (태그) | 하는 일 |
 |---|---|
 | `wifi` (`wifi`) | 현재 Wi-Fi 프로필에 `802-11-wireless.powersave 2`(절전 끔), `connection.autoconnect-retries 0`(무한 재시도)을 넣고, 지금 연결은 `iw`로 드라이버 절전만 바로 끕니다. NetworkManager 기본값 drop-in(`/etc/NetworkManager/conf.d/99-wifi-powersave-off.conf`)도 둡니다 |
-| `net_watchdog` (`watchdog`) | `net-watchdog.timer`가 1분마다 `uplink_if`로 `1.1.1.1`/`8.8.8.8`에 ping합니다. 연속 3회 실패하면 Slack 경고와 함께 Wi-Fi 프로필만 다시 올리고(`nmcli connection up`), 끊긴 동안 5회마다 다시 시도합니다. 복구되면 끊긴 시간과 재연결 횟수를 Slack으로 보냅니다 |
+| `net_watchdog` (`watchdog`) | `net-watchdog.timer`가 1분마다 `uplink_if`로 `1.1.1.1`/`8.8.8.8`에 ping합니다. 연속 3회 실패하면 Slack 경고와 함께 Wi-Fi 프로필만 다시 올리고(`nmcli connection up`), 끊긴 동안 5회마다 다시 시도합니다. `need-auth`로 멈춘 상태면 바로 재연결하고, 연결 진행 중이면 한 번은 기다렸다가 그래도 그대로면 재연결합니다. 복구되면 끊긴 시간과 재연결 횟수를 Slack으로 보냅니다 |
 | `healthchecks` (`healthchecks`) | `healthchecks-ping.timer`가 5분마다 `https://hc-ping.com/<ping-key>/<호스트명>?create=1`로 핑합니다. 노드가 꺼지거나 인터넷이 끊겨 Slack을 못 보낼 때는 healthchecks.io가 알립니다 |
 
 - Wi-Fi 연결을 끊거나 NetworkManager를 재시작하는 태스크는 없습니다. 프로필 값은 다음 연결(또는 재부팅)부터 적용됩니다. Ansible 접속 경로가 Wi-Fi 위의 Tailscale이기 때문입니다.
@@ -193,6 +200,6 @@ ansible-playbook playbooks/verify.yml --list-hosts            # 대상 호스트
 - 하나라도 실패하면 종료 코드가 0이 아니므로 스크립트에서 `&&`로 이어 쓸 수 있습니다.
 - 실패한 호스트는 그 지점에서 점검이 멈춥니다. 원인을 고친 뒤 다시 실행합니다.
 
-`verify.yml`은 vault 비밀번호가 필요 없습니다. uplink를 아직 적용하지 않은 노드는 `verify_uplink` 항목에서 실패합니다.
+`verify.yml`은 vault 비밀번호가 필요 없습니다. uplink를 아직 적용하지 않은 노드는 `verify_uplink` 항목에서 실패합니다. computes는 Wi-Fi·watchdog 점검을 건너뛰고 healthchecks만 봅니다.
 
 `verify.yml`은 조회만 하고 시스템을 바꾸지 않으므로 언제 실행해도 안전합니다. 네트워크 설정을 바꾼 직후, 노드를 재부팅한 뒤, kolla-ansible 배포 전에 실행하는 것을 권장합니다.
