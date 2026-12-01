@@ -1,4 +1,7 @@
 ---
+- name: net-watchdog | remove legacy wifi-recover
+  ansible.builtin.import_tasks: legacy.yml
+
 - name: net-watchdog | required packages installed
   ansible.builtin.apt:
     name:
