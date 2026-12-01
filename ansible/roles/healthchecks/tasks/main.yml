@@ -49,3 +49,47 @@
     state: started
     daemon_reload: true
   when: not (ansible_check_mode and healthchecks_units is changed)
+
+# 같은 slug 의 check 가 있으면 수정(200), 없으면 생성(201). channels "*" = 프로젝트의 모든 알림 연결(Slack 등)
+# 작업자 PC 에서 호출하므로 노드의 인터넷 상태와 무관하다
+- name: healthchecks | set check period, grace and integrations via API
+  ansible.builtin.uri:
+    url: "{{ healthchecks_api_url }}"
+    method: POST
+    headers:
+      X-Api-Key: "{{ healthchecks_api_key }}"
+    body_format: json
+    body:
+      name: "{{ healthchecks_slug }}"
+      slug: "{{ healthchecks_slug }}"
+      timeout: "{{ healthchecks_period | int }}"
+      grace: "{{ healthchecks_grace | int }}"
+      channels: "*"
+      unique: [slug]
+    status_code: [200, 201]
+  delegate_to: localhost
+  become: false
+  register: healthchecks_api
+  changed_when: healthchecks_api.status == 201
+  failed_when: false        # no_log 라 실패 이유가 가려지므로 아래 assert 에서 상태 코드만 보여준다
+  no_log: true              # 요청 헤더에 API 키
+  when:
+    - healthchecks_api_key | length > 0
+    - not ansible_check_mode
+
+- name: healthchecks | assert API call succeeded
+  ansible.builtin.assert:
+    that:
+      - healthchecks_api.status | default(0) in [200, 201]
+    fail_msg: >-
+      healthchecks.io API 실패: HTTP {{ healthchecks_api.status | default('?') }}
+      (401 = 키 오류 또는 read-only 키, 403 = check 개수 한도, 400 = 값 오류)
+    quiet: true
+  when: healthchecks_api is not skipped
+
+- name: healthchecks | warn when API key is not set
+  ansible.builtin.debug:
+    msg: >-
+      vault_healthchecks_api_key 가 없어 check 설정을 건너뜀. 자동 생성된 check 는 Period 1일·Grace 1시간이라
+      healthchecks.io 화면에서 Period {{ healthchecks_period }}초, Grace {{ healthchecks_grace }}초로 직접 바꿔야 한다.
+  when: healthchecks_api_key | length == 0
