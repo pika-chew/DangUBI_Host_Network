@@ -1,4 +1,7 @@
 ---
+- name: healthchecks | remove legacy heartbeat
+  ansible.builtin.import_tasks: legacy.yml
+
 - name: healthchecks | assert ping key is set
   ansible.builtin.assert:
     that:
