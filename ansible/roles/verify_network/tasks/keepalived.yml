@@ -1,0 +1,59 @@
+---
+# NAT VIP keepalived 점검 (controllers)
+# 상태 파일은 keepalived notify 스크립트가 /run/nat-vip.state 에 쓴다 (MASTER, BACKUP, FAULT)
+
+- name: keepalived | get service state
+  ansible.builtin.command: systemctl is-active keepalived
+  register: ka_active
+  changed_when: false
+  failed_when: false
+
+- name: keepalived | get enabled state
+  ansible.builtin.command: systemctl is-enabled keepalived
+  register: ka_enabled
+  changed_when: false
+  failed_when: false
+
+- name: keepalived | get VRRP state
+  ansible.builtin.command: cat /run/nat-vip.state
+  register: ka_state
+  changed_when: false
+  failed_when: false
+
+# 고정 주소가 프로필에 남아 있으면 VIP 가 넘어가도 이 노드가 같은 주소를 계속 가진다
+- name: keepalived | get static addresses of {{ mgmt_if }} profile
+  ansible.builtin.shell: >-
+    nmcli -g ipv4.addresses connection show uuid
+    "$(nmcli -g GENERAL.CON-UUID device show {{ mgmt_if }})"
+  register: ka_profile_addrs
+  changed_when: false
+
+- name: keepalived | assert running, healthy and no static VIP
+  ansible.builtin.assert:
+    that:
+      - ka_active.stdout == 'active'
+      - ka_enabled.stdout == 'enabled'
+      - ka_state.stdout in ['MASTER', 'BACKUP']
+      - (nat_vip ~ '/') not in ka_profile_addrs.stdout
+    success_msg: "keepalived active/enabled, VRRP {{ ka_state.stdout }}"
+    fail_msg: >-
+      keepalived = {{ ka_active.stdout }}/{{ ka_enabled.stdout }},
+      VRRP = {{ ka_state.stdout | default('없음', true) }} (FAULT 면 {{ uplink_if }} 업링크 끊김),
+      프로필 고정 주소 = {{ ka_profile_addrs.stdout }}
+      (로그: journalctl -t nat-vip -u keepalived)
+
+# 컨트롤러 전체에서 VIP 를 가진 노드는 정확히 한 대여야 한다 (0 = 게이트웨이 없음, 2+ = 주소 충돌)
+- name: NAT VIP | assert exactly one holder
+  ansible.builtin.assert:
+    that:
+      - nat_vip_holders | length == 1
+    success_msg: "{{ nat_vip }} 보유: {{ nat_vip_holders | join(', ') }}"
+    fail_msg: "{{ nat_vip }} 보유 노드 = {{ nat_vip_holders | default(['없음'], true) | join(', ') }}"
+  vars:
+    # mgmt_addr 는 mgmt_addr.yml 에서 호스트마다 register 한 `ip -4 -o addr show <mgmt_if>` 결과
+    nat_vip_holders: >-
+      {{ groups['controllers'] | select('in', ansible_play_hosts)
+         | map('extract', hostvars) | selectattr('mgmt_addr', 'defined')
+         | selectattr('mgmt_addr.stdout', 'search', (nat_vip | regex_escape) ~ '/')
+         | map(attribute='inventory_hostname') | list }}
+  run_once: true
