@@ -5,7 +5,7 @@
 #   ansible-vault encrypt vars/vault.yml          # 암호화 (vault 비밀번호 입력)
 #   ansible-vault edit vars/vault.yml             # 나중에 값 수정
 # vault.yml 은 암호화해도 커밋하지 않는다 (.gitignore).
-# 이 파일을 읽는 플레이북: playbooks/uplink.yml (vars_files)
+# 이 파일을 읽는 플레이북: playbooks/uplink.yml, playbooks/keepalived.yml (vars_files)
 
 # Slack Incoming Webhook URL. net_watchdog 이 업링크 복구(원인·로그 포함)를 알린다.
 # 빈 문자열이면 Slack 알림 없이 자가 복구만 한다.
@@ -20,3 +20,7 @@ vault_healthchecks_ping_key: "<ping-key>"
 # 플레이북이 check 의 Period·Grace 를 설정하고 Slack 등 알림 연결을 붙인다.
 # 비워 두면 건너뛰고, check 설정은 healthchecks.io 화면에서 직접 해야 한다.
 vault_healthchecks_api_key: ""
+
+# NAT VIP keepalived 의 VRRP 인증 비밀번호 (컨트롤러 3대가 같은 값을 쓴다).
+# PASS 방식이라 앞 8자만 쓰인다. 영문·숫자 8자로 정한다.
+vault_keepalived_auth_pass: "<8-chars>"

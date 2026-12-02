@@ -1,0 +1,78 @@
+---
+- name: keepalived | assert auth password is set
+  ansible.builtin.assert:
+    that:
+      - keepalived_auth_pass | length > 0
+      - "'<' not in keepalived_auth_pass"
+    fail_msg: "vault_keepalived_auth_pass 가 비어 있거나 템플릿 값 그대로입니다. vars/vault.yml 을 확인하세요."
+    quiet: true
+
+# Kolla keepalived(내부 VIP)와 VRID 가 같으면 두 VRRP 그룹이 섞인다
+- name: keepalived | get Kolla VRRP router ids
+  ansible.builtin.command: grep -hoP 'virtual_router_id\s+\K\d+' {{ keepalived_kolla_conf }}
+  register: keepalived_kolla_vrid
+  changed_when: false
+  failed_when: false        # Kolla 가 아직 없으면 rc≠0
+
+- name: keepalived | assert VRID differs from Kolla
+  ansible.builtin.assert:
+    that:
+      - (keepalived_vrid | string) not in keepalived_kolla_vrid.stdout_lines
+    fail_msg: "keepalived_vrid {{ keepalived_vrid }} 를 Kolla 가 이미 씀 ({{ keepalived_kolla_vrid.stdout_lines }})"
+    quiet: true
+
+# 설정 파일이 없으면 패키지 설치 직후 서비스가 시작하지 않는다 (ConditionFileNotEmpty)
+- name: keepalived | package installed
+  ansible.builtin.apt:
+    name:
+      - keepalived
+      - iputils-ping
+      - curl
+    state: present
+  register: keepalived_pkg
+
+- name: keepalived | check and notify scripts
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"            # enable_script_security: root 소유, 다른 사용자 쓰기 불가여야 실행함
+  loop:
+    - { src: nat-vip-check.sh.j2, dest: "{{ keepalived_check_script }}" }
+    - { src: nat-vip-notify.sh.j2, dest: "{{ keepalived_notify_script }}" }
+
+# Slack Webhook URL 이 들어가므로 root 만 읽게 하고, 출력·diff 에 남기지 않는다
+- name: keepalived | environment file (Slack webhook)
+  ansible.builtin.copy:
+    dest: "{{ keepalived_env_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      # Managed by Ansible (roles/keepalived)
+      SLACK_WEBHOOK_URL={{ keepalived_slack_webhook_url }}
+  no_log: true
+  diff: false
+
+# auth_pass 가 들어가므로 root 만 읽게 한다
+- name: keepalived | config
+  ansible.builtin.template:
+    src: keepalived.conf.j2
+    dest: "{{ keepalived_conf_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+    validate: keepalived -t -f %s
+  notify: Reload keepalived
+
+# ⚠️ check 모드에서 패키지가 아직 없으면 유닛을 찾지 못해 실패하므로 건너뛴다
+- name: keepalived | service enabled and started
+  ansible.builtin.systemd_service:
+    name: keepalived
+    enabled: true
+    state: started
+  when: not (ansible_check_mode and keepalived_pkg is changed)
+
+- name: keepalived | remove static NAT VIP from NetworkManager profile
+  ansible.builtin.import_tasks: static_vip.yml

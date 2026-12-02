@@ -1,0 +1,7 @@
+---
+# reload 는 VRRP 상태를 유지한 채 설정만 다시 읽는다 (restart 는 VIP 를 잠깐 내려놓을 수 있음)
+- name: Reload keepalived
+  ansible.builtin.systemd_service:
+    name: keepalived
+    state: reloaded
+  when: not ansible_check_mode

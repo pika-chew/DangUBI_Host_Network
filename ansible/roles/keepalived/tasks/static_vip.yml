@@ -1,0 +1,47 @@
+---
+# keepalived 이전에 NAT VIP 를 NM 프로필 고정 주소로 넣어 둔 노드(ctl1) 정리
+# 고정 주소가 남아 있으면 VIP 가 다른 노드로 넘어가도 이 노드가 계속 같은 주소를 가져 주소가 충돌한다.
+# 🚨 프로필만 고치고 reapply·connection up 은 하지 않는다. 떠 있는 주소는 keepalived 가 이어받아 관리한다
+#    (br-mgmt 를 다시 적용하면 관리망·Kolla VIP·veth 가 흔들린다)
+
+- name: static VIP | get profile of {{ keepalived_if }}
+  ansible.builtin.command: nmcli -g GENERAL.CON-UUID device show {{ keepalived_if }}
+  register: keepalived_if_uuid
+  changed_when: false
+
+- name: static VIP | get profile addresses
+  ansible.builtin.command: nmcli -g ipv4.addresses connection show uuid {{ keepalived_if_uuid.stdout }}
+  register: keepalived_if_addrs
+  changed_when: false
+  when: keepalived_if_uuid.stdout | length > 0
+
+- name: static VIP | remove when present
+  when:
+    - keepalived_if_addrs.stdout is defined
+    - (keepalived_vip ~ '/' ~ keepalived_vip_prefix) in (keepalived_if_addrs.stdout | split(', '))
+    - not ansible_check_mode
+  block:
+    # keepalived 가 상태를 정한 뒤(MASTER 또는 BACKUP)에 뺀다. 처음 적용하는 노드면 MASTER 가 되어 VIP 를 이어받는다
+    - name: static VIP | wait for keepalived to settle
+      ansible.builtin.command: cat /run/nat-vip.state
+      register: keepalived_state
+      changed_when: false
+      failed_when: false
+      retries: 15
+      delay: 2
+      until: keepalived_state.stdout in ['MASTER', 'BACKUP']
+
+    - name: static VIP | assert keepalived settled
+      ansible.builtin.assert:
+        that:
+          - keepalived_state.stdout in ['MASTER', 'BACKUP']
+        fail_msg: >-
+          keepalived 상태 = {{ keepalived_state.stdout | default('없음', true) }}.
+          고정 VIP 를 그대로 둡니다. journalctl -u keepalived 로 원인을 확인하세요
+          (FAULT 면 {{ keepalived_check_if }} 로 인터넷에 못 나가는 중)
+
+    - name: static VIP | drop from profile only
+      ansible.builtin.command: >-
+        nmcli connection modify uuid {{ keepalived_if_uuid.stdout }}
+        -ipv4.addresses {{ keepalived_vip }}/{{ keepalived_vip_prefix }}
+      changed_when: true
