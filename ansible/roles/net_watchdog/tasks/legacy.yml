@@ -1,0 +1,43 @@
+---
+# 1차 장애 대응 때 손으로 설치한 wifi-recover 워치독을 지운다.
+# 남겨 두면 net-watchdog 과 둘이 동시에 재연결을 시도한다. 없는 노드에서는 아무것도 하지 않는다.
+
+- name: net-watchdog | find legacy wifi-recover units
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/{{ item }}"
+  loop:
+    - wifi-recover.timer
+    - wifi-recover.service
+  register: net_watchdog_legacy_units
+
+- name: net-watchdog | stop and disable legacy wifi-recover units
+  ansible.builtin.systemd_service:
+    name: "{{ item.item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ net_watchdog_legacy_units.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.exists
+
+- name: net-watchdog | remove legacy wifi-recover files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/wifi-recover.timer
+    - /etc/systemd/system/wifi-recover.service
+    - /usr/local/bin/wifi-recover.sh
+    - /etc/wifi-recover.env
+    - /etc/cron.d/wifi-recover
+    - /run/wifi-recover.fail
+    - /run/wifi-recover.down_since
+    - /run/wifi-recover.acted
+  register: net_watchdog_legacy_files
+
+- name: net-watchdog | reload systemd after removing legacy units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when:
+    - net_watchdog_legacy_files is changed
+    - not ansible_check_mode

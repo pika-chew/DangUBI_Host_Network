@@ -1,0 +1,41 @@
+---
+# 1차 장애 대응 때 손으로 설치한 heartbeat(healthchecks.io 핑)를 지운다.
+# 남겨 두면 다른 check 로 핑이 하나 더 나간다.
+# ⚠️ 지우기 전에 healthchecks.io 에서 그 heartbeat 가 쓰던 check 를 삭제하거나 일시정지한다. 안 하면 down 알림이 간다.
+# heartbeat 는 흔한 이름이라, 유닛이 HC_PING_URL 을 쓰는 경우(1차 때 만든 것)만 지운다.
+
+- name: healthchecks | check legacy heartbeat unit is the healthchecks ping
+  ansible.builtin.command:
+    argv: [grep, -q, HC_PING_URL, /etc/systemd/system/heartbeat.service]
+  register: healthchecks_legacy
+  changed_when: false
+  failed_when: false        # 파일이 없거나(rc 2) 다른 heartbeat 면(rc 1) 건너뛴다
+  check_mode: false
+
+- name: healthchecks | stop and disable legacy heartbeat units
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop:
+    - heartbeat.timer
+    - heartbeat.service
+  when: healthchecks_legacy.rc == 0
+
+- name: healthchecks | remove legacy heartbeat files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/heartbeat.timer
+    - /etc/systemd/system/heartbeat.service
+    - /etc/heartbeat.env
+  register: healthchecks_legacy_files
+  when: healthchecks_legacy.rc == 0
+
+- name: healthchecks | reload systemd after removing legacy units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when:
+    - healthchecks_legacy_files is changed
+    - not ansible_check_mode

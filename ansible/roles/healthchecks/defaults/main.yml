@@ -1,7 +1,7 @@
 ---
 # healthchecks.io 핑 (dead man's switch)
 # 노드가 꺼지거나 인터넷이 끊겨 핑이 안 오면 healthchecks.io 가 알린다.
-# watchdog 의 Slack 알림은 노드가 살아 있고 인터넷이 돌아와야 보낼 수 있으므로, 이 핑이 그 빈틈을 메운다.
+# watchdog 이 복구하지 못하는 경우(전원 꺼짐, 오래 끊김)를 이 핑이 외부에서 잡는다.
 
 # 값은 vars/vault.yml
 healthchecks_ping_key: "{{ vault_healthchecks_ping_key | default('') }}"
@@ -10,7 +10,18 @@ healthchecks_slug: "{{ inventory_hostname }}"     # healthchecks.io 의 check �
 # ?create=1: 이 slug 의 check 가 없으면 첫 핑 때 자동으로 만든다
 healthchecks_ping_url: "{{ healthchecks_base_url }}/{{ healthchecks_ping_key }}/{{ healthchecks_slug }}?create=1"
 
-# 핑 주기. healthchecks.io 의 check 설정(Period/Grace)도 여기에 맞춰야 한다 (README 참고)
-healthchecks_interval: 5min
+# 핑 주기(초). healthchecks.io check 의 Period 로도 그대로 설정된다
+# ⚠️ 줄이려면 노드(이 값, 플레이북 적용)를 먼저 바꾸고 healthchecks.io 화면을 나중에 바꾼다. 반대면 그 사이 오알림
+healthchecks_period: 60
+# 핑이 Period + Grace 동안 안 오면 down 알림 (초)
+# Period + Grace 는 워치독 복구 시간(need-auth·disconnected 약 3~4분)보다 길게 둔다.
+# 짧으면 워치독이 알아서 고치는 짧은 끊김에도 down/up 알림이 간다. 지금 값이면 약 6분 끊겨야 알린다
+healthchecks_grace: 300
+
+# Management API 로 check 의 Period·Grace·알림 연결(Slack 등)을 설정한다. 작업자 PC 에서 호출.
+# read-write 키가 필요하다 (Project Settings → API Access). 비어 있으면 건너뛴다.
+# ?create=1 로 자동 생성된 check 는 기본값이 Period 1일·Grace 1시간이라, 이 설정이 없으면 하루 뒤에야 알린다
+healthchecks_api_key: "{{ vault_healthchecks_api_key | default('') }}"
+healthchecks_api_url: https://healthchecks.io/api/v3/checks/
 
 healthchecks_env_path: /etc/healthchecks-ping.env
