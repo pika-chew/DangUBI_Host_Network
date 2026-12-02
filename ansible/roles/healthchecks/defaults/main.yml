@@ -11,9 +11,12 @@ healthchecks_slug: "{{ inventory_hostname }}"     # healthchecks.io 의 check �
 healthchecks_ping_url: "{{ healthchecks_base_url }}/{{ healthchecks_ping_key }}/{{ healthchecks_slug }}?create=1"
 
 # 핑 주기(초). healthchecks.io check 의 Period 로도 그대로 설정된다
-healthchecks_period: 300
+# ⚠️ 줄이려면 노드(이 값, 플레이북 적용)를 먼저 바꾸고 healthchecks.io 화면을 나중에 바꾼다. 반대면 그 사이 오알림
+healthchecks_period: 60
 # 핑이 Period + Grace 동안 안 오면 down 알림 (초)
-healthchecks_grace: 600
+# Period + Grace 는 워치독 복구 시간(need-auth·disconnected 약 3~4분)보다 길게 둔다.
+# 짧으면 워치독이 알아서 고치는 짧은 끊김에도 down/up 알림이 간다. 지금 값이면 약 6분 끊겨야 알린다
+healthchecks_grace: 300
 
 # Management API 로 check 의 Period·Grace·알림 연결(Slack 등)을 설정한다. 작업자 PC 에서 호출.
 # read-write 키가 필요하다 (Project Settings → API Access). 비어 있으면 건너뛴다.
