@@ -1,0 +1,27 @@
+---
+# 새 프로필을 먼저 켜고 기존 프로필을 끈다 (중간에 멈춰도 부팅 때 올라올 프로필이 항상 있다)
+- name: mgmt_bridge | get autoconnect
+  ansible.builtin.command: nmcli -g connection.autoconnect connection show id {{ item.name | quote }}
+  environment:
+    LC_ALL: C
+  loop: "{{ mgmt_bridge_autoconnect }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: mgmt_bridge_autoconnect_now
+  changed_when: false
+  check_mode: false
+  vars:
+    mgmt_bridge_autoconnect:
+      - { name: "{{ mgmt_bridge_if }}", value: "yes" }
+      - { name: "{{ mgmt_bridge_if }}-keep", value: "yes" }
+      - { name: "{{ mgmt_bridge_if }}-uplink", value: "yes" }
+      - { name: "{{ mgmt_bridge_old_profile }}", value: "no" }
+
+- name: mgmt_bridge | new profiles on, {{ mgmt_bridge_old_profile }} off at boot
+  ansible.builtin.command:
+    argv: [nmcli, connection, modify, id, "{{ item.item.name }}", connection.autoconnect, "{{ item.item.value }}"]
+  loop: "{{ mgmt_bridge_autoconnect_now.results }}"
+  loop_control:
+    label: "{{ item.item.name }} = {{ item.item.value }}"
+  changed_when: true
+  when: item.stdout | trim != item.item.value

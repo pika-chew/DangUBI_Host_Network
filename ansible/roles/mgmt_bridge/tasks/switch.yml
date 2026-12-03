@@ -1,0 +1,69 @@
+---
+- name: mgmt_bridge | get existing profiles
+  ansible.builtin.command: nmcli -e no -g NAME connection show
+  register: mgmt_bridge_existing
+  changed_when: false
+  check_mode: false
+
+- name: mgmt_bridge | assert rollback profile exists
+  ansible.builtin.assert:
+    that:
+      - mgmt_bridge_old_profile in mgmt_bridge_existing.stdout_lines
+    fail_msg: "기존 프로필 {{ mgmt_bridge_old_profile }} 이 없습니다: {{ mgmt_bridge_existing.stdout_lines }}"
+    quiet: true
+
+# 자동 연결을 끈 채로 만들어서 이 단계에서는 네트워크가 바뀌지 않는다
+- name: mgmt_bridge | create profiles (inactive)
+  ansible.builtin.command:
+    argv: >-
+      {{ ['nmcli', 'connection', 'add', 'type', item.type, 'con-name', item.name, 'ifname', item.ifname,
+          'connection.autoconnect', 'no'] + (item.settings | dictsort | flatten) }}
+  loop: "{{ mgmt_bridge_profiles }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+  when: item.name not in mgmt_bridge_existing.stdout_lines
+
+# Ubuntu 는 프로필을 netplan 파일로 바꿔 저장하므로, 값이 그대로 남았는지 다시 읽어 확인한다
+- name: mgmt_bridge | read profiles back
+  ansible.builtin.command:
+    argv:
+      - nmcli
+      - -e
+      - "no"
+      - -g
+      - "{{ item.settings | dictsort | map('first') | join(',') }}"
+      - connection
+      - show
+      - id
+      - "{{ item.name }}"
+  environment:
+    LC_ALL: C
+  loop: "{{ mgmt_bridge_profiles }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: mgmt_bridge_readback
+  changed_when: false
+
+- name: mgmt_bridge | assert saved profiles match
+  ansible.builtin.assert:
+    that:
+      - item.stdout_lines == (item.item.settings | dictsort | map('last') | list)
+    fail_msg: "{{ item.item.name }} 저장값 {{ item.stdout_lines }} != 기대값 {{ item.item.settings | dictsort }}"
+    quiet: true
+  loop: "{{ mgmt_bridge_readback.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: not ansible_check_mode
+
+- name: mgmt_bridge | move addresses to {{ mgmt_bridge_if }} (rolls back on failure)
+  ansible.builtin.script:
+    cmd: >-
+      switch-to-bridge.sh {{ mgmt_bridge_if }} {{ mgmt_bridge_phys_if }}
+      {{ mgmt_bridge_old_profile | quote }} {{ mgmt_bridge_ping_targets | join(' ') }}
+  when: not ansible_check_mode
+
+- name: mgmt_bridge | mark switched
+  ansible.builtin.set_fact:
+    mgmt_bridge_done: true
+  when: not ansible_check_mode
