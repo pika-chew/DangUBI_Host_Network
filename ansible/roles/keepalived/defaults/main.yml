@@ -17,8 +17,9 @@ keepalived_priority: "{{ 150 - (groups['controllers'].index(inventory_hostname) 
 
 # VRRP 광고는 관리망 유니캐스트로 주고받는다 (다른 컨트롤러의 mgmt_ip)
 keepalived_unicast_src: "{{ mgmt_ip }}"
+# difference 는 집합 연산이라 실행마다 순서가 바뀌어 설정 파일이 매번 changed 가 된다 → reject 로 inventory 순서 유지
 keepalived_unicast_peers: >-
-  {{ groups['controllers'] | difference([inventory_hostname])
+  {{ groups['controllers'] | reject('equalto', inventory_hostname)
      | map('extract', hostvars, 'mgmt_ip') | list }}
 
 # VRRP 인증 비밀번호 (PASS 방식은 앞 8자만 쓴다). 값은 vars/vault.yml
