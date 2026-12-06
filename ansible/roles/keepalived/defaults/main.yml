@@ -34,6 +34,12 @@ keepalived_check_interval: 5     # 초
 keepalived_check_fall: 3         # 약 15초 끊기면 넘김
 keepalived_check_rise: 2
 
+# 점검 스크립트는 ping 전에 이 노드가 게이트웨이 역할을 할 수 있는지도 본다 (ip_forward=1, MASQUERADE 규칙)
+# 둘 중 하나라도 없으면 FAULT → 이 노드는 VIP 를 받지 않는다. 규칙은 nat role 이 만든다
+keepalived_nat_source_cidr: "{{ ext_cidr }}"
+keepalived_nat_out_if: "{{ uplink_if }}"
+keepalived_check_iptables_wait: 2   # 초. 잠금 대기 2 + ping 2×2 가 vrrp_script timeout(interval+3) 안에 들어가야 한다
+
 # VIP 를 가져갔을 때 Slack 알림. 빈 문자열이면 알리지 않는다
 keepalived_slack_webhook_url: "{{ vault_slack_webhook_url | default('') }}"
 
