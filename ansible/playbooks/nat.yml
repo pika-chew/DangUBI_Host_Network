@@ -1,5 +1,6 @@
 # 컨트롤러 외부망 NAT (MASQUERADE) — controllers
-# 미리보기: ansible-playbook playbooks/nat.yml --check --diff     (이미 구성된 노드라면 changed=0)
+# 미리보기: ansible-playbook playbooks/nat.yml --check --diff
+#           (처음 한 번은 rules.v4 가 Tailscale 규칙을 뺀 관리 파일로 바뀌는 diff 만 나와야 정상)
 # 적용:     ansible-playbook playbooks/nat.yml
 #
 # NAT VIP 가 어느 컨트롤러로 넘어가도 NAT 가 되도록 3대 모두에 같은 규칙을 둔다.

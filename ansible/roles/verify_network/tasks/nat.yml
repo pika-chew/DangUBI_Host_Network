@@ -81,3 +81,17 @@
     fail_msg: "INPUT → ts-input 규칙 {{ ts_hook_count }}개 (1개여야 함)"
   vars:
     ts_hook_count: "{{ ts_hook.stdout_lines | select('match', '^-A INPUT .*-j ts-input$') | list | length }}"
+
+# 이 규칙은 tailscaled 가 직접 만든다. 파일에 있으면 부팅 때 옛 규칙이 먼저 복원되고 훅이 겹친다
+- name: Tailscale rules in rules.v4 | get
+  # 체인 선언(:ts-…)과 규칙(-A … ts-…) 줄만 센다 (주석 제외)
+  ansible.builtin.command: grep -cE -- '^(:ts-|-A .*ts-)' /etc/iptables/rules.v4
+  register: ts_saved
+  changed_when: false
+  failed_when: false       # 0개면 rc=1
+
+- name: Tailscale rules in rules.v4 | assert none
+  ansible.builtin.assert:
+    that:
+      - ts_saved.stdout == '0'
+    fail_msg: "rules.v4 에 ts- 규칙 {{ ts_saved.stdout | default('?', true) }}줄 (nat 플레이북 적용 전)"

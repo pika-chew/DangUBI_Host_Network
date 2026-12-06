@@ -1,5 +1,5 @@
 ---
-# 순서: 복원 패키지 → 부팅 시 복원 서비스 → 실행 중 MASQUERADE → rules.v4
+# 순서: 복원 패키지 → 부팅 시 복원 서비스 → 실행 중 MASQUERADE → rules.v4 (부팅용 파일)
 # 🚨 netfilter-persistent reload·restart, iptables-save 로 rules.v4 저장은 하지 않는다.
 #    reload 는 테이블을 비우고 파일로 다시 채워서 그 사이 tailscaled 규칙이 사라지고,
 #    iptables-save 는 그 순간의 Tailscale·Neutron 규칙까지 파일에 굳혀 버린다.
@@ -48,21 +48,15 @@
     wait: "{{ nat_iptables_wait }}"
     state: present
 
-- name: nat | rules.v4 | get MASQUERADE line
-  ansible.builtin.command: >-
-    grep -qxF -- "-A POSTROUTING -s {{ nat_source_cidr }} -o {{ nat_out_if }} -j MASQUERADE"
-    {{ nat_rules_file }}
-  register: nat_rules_masq
-  changed_when: false
-  failed_when: false
-  check_mode: false
-
-# 파일은 고치지 않는다. 줄이 없으면 재부팅하면 NAT 가 사라지므로 멈춰서 사람이 확인한다
-- name: nat | rules.v4 | assert MASQUERADE saved
-  ansible.builtin.assert:
-    that:
-      - nat_rules_masq.rc == 0
-    fail_msg: >-
-      {{ nat_rules_file }} 에 MASQUERADE 줄이 없습니다 (rc={{ nat_rules_masq.rc }}).
-      재부팅하면 NAT 가 사라집니다. 파일을 확인하세요.
-    quiet: true
+# 파일만 바꾸고 실행 중 규칙은 건드리지 않는다 (핸들러 없음). 바뀐 파일은 다음 부팅 때 반영된다.
+# 실행 중 규칙은 이미 위 태스크로 맞춰져 있어 다시 적용할 이유가 없다.
+# 이전 파일(Tailscale 규칙이 섞인 iptables-save 결과)은 backup 으로 남긴다.
+- name: nat | rules.v4 | MASQUERADE and ACCEPT policies only
+  ansible.builtin.template:
+    src: rules.v4.j2
+    dest: "{{ nat_rules_file }}"
+    owner: root
+    group: root
+    mode: "0640"
+    backup: true
+    validate: iptables-restore --test %s
