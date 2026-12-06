@@ -55,7 +55,7 @@
   no_log: true
   diff: false
 
-# auth_pass 가 들어가므로 root 만 읽게 한다
+# auth_pass 가 들어가므로 root 만 읽게 하고, diff 에 남기지 않는다
 - name: keepalived | config
   ansible.builtin.template:
     src: keepalived.conf.j2
@@ -64,6 +64,7 @@
     group: root
     mode: "0600"
     validate: keepalived -t -f %s
+  diff: false
   notify: Reload keepalived
 
 # ⚠️ check 모드에서 패키지가 아직 없으면 유닛을 찾지 못해 실패하므로 건너뛴다
