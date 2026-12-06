@@ -16,7 +16,7 @@ OpenStack(kolla-ansible) 멀티노드 배포 전에 필요한 **호스트 네트
 | os-ctl1 | controllers | 노트북 | 10.10.0.11 | 10.20.0.2 | `br-mgmt` (브리지) |
 | os-ctl2 | controllers | 노트북 | 10.10.0.12 | 10.20.0.3 | `br-mgmt` (브리지) |
 | os-ctl3 | controllers | 노트북 | 10.10.0.13 | 10.20.0.4 | `br-mgmt` (브리지) |
-| os-cmp1 | computes | PC | 10.10.0.14 | 10.20.0.5 | `enp3s0` (물리 NIC) |
+| os-cmp1 | computes | PC | 10.10.0.14 | 10.20.0.5 | `br-mgmt` (브리지) |
 
 SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않고 각자 로컬의 `ansible/inventory/hosts.yml`에 둡니다. 저장소에는 템플릿 [`hosts.example.yml`](ansible/inventory/hosts.example.yml)만 있습니다.
 
@@ -36,8 +36,9 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
 ### 핵심 포인트
 
 - **모든 노드는 1Gbps 허브·L2 스위치 하나로 연결됩니다.** 관리망과 외부망이 같은 L2 세그먼트를 공유합니다.
-- **관리망과 외부망은 같은 인터페이스를 씁니다.** 컨트롤러는 유선 NIC `enp2s0`을 포트로 둔 `br-mgmt` 브리지에, 컴퓨트는 `enp3s0`에 두 대역의 IP가 함께 붙습니다.
+- **관리망과 외부망은 같은 인터페이스를 씁니다.** 모든 노드에서 유선 NIC(컨트롤러 `enp2s0`, 컴퓨트 `enp3s0`)를 포트로 둔 `br-mgmt` 브리지에 두 대역의 IP가 함께 붙습니다.
 - **컨트롤러의 veth pair.** `veth-host`는 `br-mgmt`에 포트로 꽂히고, 반대쪽 `veth-neutron`은 Neutron이 외부 인터페이스로 가져갑니다. 이 pair는 `veth-neutron.service`(systemd)가 부팅할 때 만들고, NetworkManager는 두 인터페이스를 관리하지 않도록(`unmanaged`) 설정합니다.
+- **컴퓨트의 dummy 포트.** 컴퓨트의 `br-mgmt`에는 `enp3s0`과 함께 항상 켜져 있는 `dummy-mgmt`가 꽂혀 있습니다. 랜선이 빠져도 IP가 브리지에 남아서, 컴퓨트가 자기 IP로 붙는 Cinder iSCSI 볼륨(target `10.10.0.14:3260`)이 끊기지 않습니다.
 - **외부망은 NAT으로 인터넷에 나갑니다.** 컨트롤러는 IP 포워딩을 켜고, `10.20.0.0/24`에서 나가는 트래픽을 `wlo1`로 MASQUERADE합니다. 규칙은 `/etc/iptables/rules.v4`에 저장해서 재부팅 뒤에도 유지됩니다.
 - **NAT VIP `10.20.0.1`**은 외부망의 기본 게이트웨이입니다. keepalived가 컨트롤러 3대 중 한 대에 VIP를 올리고, VIP를 가진 노드에서만 NAT 경로가 실제로 쓰입니다.
 - **컴퓨트 노드에는 qrouter와 br-ex가 없습니다.** VM 트래픽은 VXLAN 터널(관리망)을 타고 컨트롤러의 qrouter로 가서 외부로 나갑니다.
@@ -60,13 +61,14 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
     │   └── group_vars/
     │       ├── all.yml             # 공통: uplink_if, ext_cidr, nat_vip, net_prefix, mgmt_cidr
     │       ├── controllers.yml     # mgmt_if: br-mgmt, 덮개 절전 무시·IP 포워딩 켬
-    │       └── computes.yml        # mgmt_if: enp3s0, 덮개·포워딩 관리 안 함
+    │       └── computes.yml        # mgmt_if: br-mgmt (포트 enp3s0, dummy-mgmt), 덮개·포워딩 관리 안 함
     ├── vars/
     │   ├── vault.example.yml       # Vault 비밀값 템플릿 (Slack Webhook, healthchecks.io Ping key·API key)
     │   └── vault.yml               # 실제 비밀값. 템플릿을 복사해 ansible-vault로 암호화 (커밋 제외)
     ├── playbooks/
     │   ├── base.yml                # 호스트 기본 설정 적용 (base role)
     │   ├── uplink.yml              # 업링크 Wi-Fi 안정화·감시 (wifi, net_watchdog, healthchecks role)
+    │   ├── mgmt_bridge.yml         # 컴퓨트의 관리망·외부망 IP를 물리 NIC에서 br-mgmt로 옮김
     │   └── verify.yml              # 네트워크·기본 설정·업링크 감시 상태 점검 (읽기 전용)
     └── roles/
         ├── base/                   # 호스트 기본 설정 (현재 수동 구성 상태를 코드로 표현)
@@ -84,12 +86,14 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
         ├── wifi/                   # Wi-Fi 절전 끔, 자동 연결 무한 재시도 (연결을 끊지 않고 값만 바꿈)
         ├── net_watchdog/           # 1분마다 업링크 ping → 끊기면(need-auth 포함) Wi-Fi만 재연결, Slack으로 복구 알림
         ├── healthchecks/           # 노드별 1분 healthchecks.io 핑, API로 check Period·Grace 설정
+        ├── mgmt_bridge/            # 컴퓨트 br-mgmt 프로필 생성, IP를 끊김 없이 옮기고 실패하면 되돌리는 전환 스크립트
         ├── verify_base/tasks/      # base 설정 점검: 호스트명·이름 해석, 절전, ufw, 포워딩 파일, chrony 동기화
         ├── verify_uplink/tasks/    # uplink 점검: Wi-Fi 절전·재시도 값, watchdog·핑 타이머와 마지막 실행 결과
         └── verify_network/tasks/
-            ├── main.yml            # 점검 순서. 컨트롤러 전용 항목은 group_names로 선택
+            ├── main.yml            # 점검 순서. 노드 종류별 항목은 group_names로 선택
             ├── route.yml           # 전체: 기본 경로가 uplink_if인지
             ├── mgmt_addr.yml       # 전체: mgmt_if에 관리망·외부망 IP가 있는지
+            ├── compute_bridge.yml  # 컴퓨트: br-mgmt 포트(enp3s0, dummy-mgmt), 부팅 시 자동 연결 프로필
             ├── veth.yml            # 컨트롤러: veth pair, systemd 서비스, NetworkManager
             └── nat.yml             # 컨트롤러: NAT VIP, IP 포워딩, MASQUERADE
 ```
@@ -172,6 +176,20 @@ healthchecks.io에서 할 일:
 2. Integrations에서 Slack을 먼저 연결합니다. 플레이북이 check에 모든 integration을 붙입니다.
 3. Project Settings에서 Ping key를 `vault_healthchecks_ping_key`에, **read-write** API key를 `vault_healthchecks_api_key`에 넣습니다.
 4. 적용하면 호스트명(`os-ctl1` 등)으로 check가 생기고 Period 1분, Grace 5분으로 설정됩니다. API key를 비워 두면 이 설정을 건너뛰므로, 화면에서 직접 바꿔야 합니다. 주기를 줄일 때는 플레이북을 먼저 적용하고 화면을 나중에 바꿉니다. (반대 순서면 그 사이 down 오알림) (자동 생성 기본값은 Period 1일이라 그대로 두면 하루 뒤에야 알립니다)
+
+### 컴퓨트 관리망 브리지 (mgmt_bridge)
+
+컴퓨트의 IP를 물리 NIC `enp3s0`에서 `br-mgmt` 브리지로 옮깁니다. NetworkManager는 랜선이 빠지면 그 NIC의 IP를 지우는데, 그러면 컴퓨트 안에서 끝나는 iSCSI 볼륨 연결까지 끊기고 120초 뒤 VM에 디스크 I/O 에러가 납니다.
+
+```bash
+ansible-playbook playbooks/mgmt_bridge.yml --check                              # 상태 확인 (바꾸지 않음)
+ansible-playbook playbooks/mgmt_bridge.yml -e mgmt_bridge_allow_switch=true     # 전환
+```
+
+- `-e mgmt_bridge_allow_switch=true`가 없으면 전환하지 않고 안내만 합니다. 전환 전에 볼륨을 쓰는 VM을 끕니다.
+- 브리지 프로필(`br-mgmt`, `br-mgmt-keep`, `br-mgmt-uplink`)을 꺼진 상태로 만들고, 브리지에 같은 IP를 먼저 올린 뒤 `enp3s0`을 꽂습니다. 그래서 자기 IP가 사라지는 순간이 없습니다.
+- 전환 뒤 컨트롤러로 ping이 안 되면 기존 `mgmt` 프로필로 되돌립니다. `mgmt`는 지우지 않고 부팅 시 자동 연결만 끕니다. 손으로 되돌리는 명령은 플레이북 상단 주석에 있습니다.
+- 컴퓨트의 `/etc/kolla`에 `enp3s0`이라는 이름이 있으면 멈춥니다. kolla-ansible 배포 호스트의 `globals.yml`·인벤토리에서 컴퓨트의 `network_interface`도 `br-mgmt`로 맞춰야 다음 배포가 IP를 찾습니다. (`neutron_external_interface`는 바꾸지 않습니다)
 
 ### 점검 (verify)
 
