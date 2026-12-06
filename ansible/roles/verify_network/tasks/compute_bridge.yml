@@ -1,0 +1,35 @@
+---
+# 컴퓨트의 br-mgmt 포트 점검. IP 자체는 mgmt_addr.yml 이 확인한다
+# mgmt_keep_if(dummy)는 랜선이 빠져도 br-mgmt 링크를 UP 으로 유지한다
+
+- name: "{{ mgmt_if }} ports | get"
+  ansible.builtin.command: ip -o link show master {{ mgmt_if }}
+  register: bridge_ports
+  changed_when: false
+  failed_when: false       # 브리지가 없으면 rc≠0 → 아래 assert가 판단
+
+- name: "{{ mgmt_if }} ports | assert {{ mgmt_phys_if }} and {{ mgmt_keep_if }} attached and up"
+  ansible.builtin.assert:
+    that:
+      - bridge_ports.rc == 0
+      - bridge_ports.stdout is search(mgmt_phys_if ~ '[@:].*[<,]LOWER_UP')
+      - bridge_ports.stdout is search(mgmt_keep_if ~ '[@:].*[<,]LOWER_UP')
+    success_msg: "{{ mgmt_phys_if }}, {{ mgmt_keep_if }} → {{ mgmt_if }}"
+    fail_msg: "{{ mgmt_if }} 포트: {{ bridge_ports.stdout_lines or bridge_ports.stderr }}"
+
+# 켜져 있으면 재부팅 때 기존 프로필이 물리 NIC 를 먼저 잡을 수 있다
+- name: "{{ mgmt_phys_if }} profiles | get autoconnect"
+  ansible.builtin.command: nmcli -t -f AUTOCONNECT,NAME connection show
+  environment:
+    LC_ALL: C
+  register: nm_autoconnect
+  changed_when: false
+
+- name: "{{ mgmt_phys_if }} profiles | assert bridge profiles start at boot"
+  ansible.builtin.assert:
+    that:
+      - "('yes:' ~ mgmt_if) in nm_autoconnect.stdout_lines"
+      - "('yes:' ~ mgmt_if ~ '-keep') in nm_autoconnect.stdout_lines"
+      - "('yes:' ~ mgmt_if ~ '-uplink') in nm_autoconnect.stdout_lines"
+      - "'yes:mgmt' not in nm_autoconnect.stdout_lines"
+    fail_msg: "자동 연결 상태: {{ nm_autoconnect.stdout_lines }}"

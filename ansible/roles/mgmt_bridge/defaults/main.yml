@@ -1,0 +1,44 @@
+---
+# 컴퓨트 노드의 관리망·외부망 IP 를 물리 NIC 에서 브리지로 옮긴다.
+# 이유: cmp1 은 자기 IP(mgmt_ip)로 자기 iSCSI target 에 붙는다. IP 가 물리 NIC 에 있으면
+#       랜선이 빠질 때 IP 도 사라져서 노드 안에서 끝나는 iSCSI 까지 끊긴다.
+
+# 실제 전환 스위치. 전환하는 순간 관리망이 잠깐 끊길 수 있어 명시적으로 켜야만 실행한다.
+mgmt_bridge_allow_switch: false
+
+mgmt_bridge_if: "{{ mgmt_if }}"
+mgmt_bridge_phys_if: "{{ mgmt_phys_if }}"
+mgmt_bridge_keep_if: "{{ mgmt_keep_if }}"
+
+# 전환 전에 물리 NIC 가 쓰던 프로필. 지우지 않고 자동 연결만 꺼서 롤백용으로 남긴다.
+mgmt_bridge_old_profile: mgmt
+
+# 전환 앞뒤로 유선 통신을 확인할 상대 (하나라도 응답하면 정상)
+mgmt_bridge_ping_targets: "{{ groups['controllers'] | map('extract', hostvars, 'mgmt_ip') | list }}"
+
+# NetworkManager 프로필. 이름과 브리지 설정은 컨트롤러의 br-mgmt / br-mgmt-uplink 와 같게 맞췄다.
+mgmt_bridge_profiles:
+  - name: "{{ mgmt_bridge_if }}"
+    type: bridge
+    ifname: "{{ mgmt_bridge_if }}"
+    settings:
+      ipv4.method: manual
+      ipv4.addresses: "{{ mgmt_ip }}/{{ net_prefix }}, {{ ext_ip }}/{{ net_prefix }}"
+      ipv4.never-default: "yes"
+      ipv6.method: disabled
+      bridge.stp: "no"               # 켜 두면 포트가 붙을 때 약 30초 막힌다
+      bridge.forward-delay: "0"
+      # 물리 NIC 와 같은 MAC 을 쓴다. 다른 노드의 ARP 캐시가 그대로 맞고, 포트가 바뀌어도 MAC 이 안 변한다
+      802-3-ethernet.cloned-mac-address: "{{ mgmt_bridge_mac }}"
+  - name: "{{ mgmt_bridge_if }}-keep"
+    type: dummy
+    ifname: "{{ mgmt_bridge_keep_if }}"
+    settings:
+      connection.master: "{{ mgmt_bridge_if }}"
+      connection.slave-type: bridge
+  - name: "{{ mgmt_bridge_if }}-uplink"
+    type: ethernet
+    ifname: "{{ mgmt_bridge_phys_if }}"
+    settings:
+      connection.master: "{{ mgmt_bridge_if }}"
+      connection.slave-type: bridge

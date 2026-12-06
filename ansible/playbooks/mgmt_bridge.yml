@@ -1,0 +1,24 @@
+# 컴퓨트 노드의 관리망·외부망 IP 를 물리 NIC 에서 br-mgmt 브리지로 옮긴다 — computes
+# 상태 확인: ansible-playbook playbooks/mgmt_bridge.yml --check
+# 전환:      ansible-playbook playbooks/mgmt_bridge.yml -e mgmt_bridge_allow_switch=true
+#
+# ⚠️ 전환 전에 볼륨을 쓰는 VM 을 끈다. 관리망이 잠깐 끊길 수 있다.
+# ⚠️ Kolla 배포 호스트의 설정에서 이 노드의 network_interface 도 br-mgmt 로 바꾼다 (다음 kolla-ansible 실행 전까지).
+#
+# 전환에 실패하면 스크립트가 기존 프로필로 되돌린다. 성공한 뒤 손으로 되돌리려면 노드에서 (VM 을 끄고):
+#   sudo nmcli connection modify mgmt connection.autoconnect yes
+#   sudo nmcli connection modify br-mgmt-uplink connection.autoconnect no
+#   sudo nmcli connection modify br-mgmt-keep connection.autoconnect no
+#   sudo nmcli connection modify br-mgmt connection.autoconnect no
+#   sudo nmcli connection up mgmt
+#   sudo nmcli connection down br-mgmt-keep
+#   sudo nmcli connection down br-mgmt
+#
+# 🚨 접속 경로(Wi-Fi, Tailscale)와 컨트롤러는 건드리지 않는다.
+
+- name: Management bridge on compute nodes
+  hosts: computes
+  gather_facts: false
+  serial: 1
+  roles:
+    - mgmt_bridge

@@ -1,6 +1,8 @@
 ---
 # computes 그룹 전용 변수
-mgmt_if: enp3s0            # 관리망·외부망 IP가 붙는 인터페이스 (물리 NIC 직결)
+mgmt_if: br-mgmt           # 관리망·외부망 IP가 붙는 인터페이스 (브리지, mgmt_bridge role 이 만든다)
+mgmt_phys_if: enp3s0       # br-mgmt 에 포트로 꽂는 물리 NIC
+mgmt_keep_if: dummy-mgmt   # 랜선이 빠져도 br-mgmt 링크를 UP 으로 유지하는 가상 포트
 
 # base role
 base_lid_switch_ignore: false  # PC라 덮개 없음

@@ -1,0 +1,51 @@
+---
+# 순서: 현재 상태 조회 → 프로필 만들기(꺼진 채로) → 전환 → 자동 연결 설정
+# 🚨 NetworkManager 재시작, Wi-Fi(wlo1) 변경, Kolla·OVS 설정 변경은 하지 않는다.
+
+- name: mgmt_bridge | get link of {{ mgmt_bridge_phys_if }}
+  ansible.builtin.command: ip -j link show dev {{ mgmt_bridge_phys_if }}
+  register: mgmt_bridge_phys_link
+  changed_when: false
+  check_mode: false
+
+- name: mgmt_bridge | set current state
+  ansible.builtin.set_fact:
+    mgmt_bridge_mac: "{{ (mgmt_bridge_phys_link.stdout | from_json)[0].address | upper }}"
+    mgmt_bridge_done: "{{ (mgmt_bridge_phys_link.stdout | from_json)[0].master | default('') == mgmt_bridge_if }}"
+
+# Kolla 가 물리 NIC 이름으로 설정돼 있으면 IP 를 옮긴 뒤 그 서비스가 주소를 못 찾는다
+- name: mgmt_bridge | find {{ mgmt_bridge_phys_if }} in Kolla configs
+  ansible.builtin.command: grep -rlwF {{ mgmt_bridge_phys_if }} /etc/kolla
+  register: mgmt_bridge_kolla_refs
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: not mgmt_bridge_done | bool
+
+- name: mgmt_bridge | assert Kolla configs do not use {{ mgmt_bridge_phys_if }}
+  ansible.builtin.assert:
+    that:
+      - mgmt_bridge_kolla_refs.stdout | length == 0
+    fail_msg: "{{ mgmt_bridge_phys_if }} 이름을 쓰는 Kolla 설정이 있습니다. 먼저 확인하세요: {{ mgmt_bridge_kolla_refs.stdout_lines }}"
+    quiet: true
+  when: not mgmt_bridge_done | bool
+
+- name: mgmt_bridge | report pending switch
+  ansible.builtin.debug:
+    msg: >-
+      아직 전환 전입니다. IP 를 {{ mgmt_bridge_phys_if }} 에서 {{ mgmt_bridge_if }} 로 옮기려면
+      -e mgmt_bridge_allow_switch=true 를 붙여 실행하세요.
+  when:
+    - not mgmt_bridge_done | bool
+    - not mgmt_bridge_allow_switch | bool
+
+- name: mgmt_bridge | create profiles and switch
+  ansible.builtin.include_tasks: switch.yml
+  when:
+    - not mgmt_bridge_done | bool
+    - mgmt_bridge_allow_switch | bool
+
+# 전환에 성공한 뒤에만 자동 연결을 바꾼다. 그 전에 재부팅되면 기존 프로필로 올라온다.
+- name: mgmt_bridge | set autoconnect
+  ansible.builtin.include_tasks: autoconnect.yml
+  when: mgmt_bridge_done | bool
