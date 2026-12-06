@@ -40,7 +40,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
 - **컨트롤러의 veth pair.** `veth-host`는 `br-mgmt`에 포트로 꽂히고, 반대쪽 `veth-neutron`은 Neutron이 외부 인터페이스로 가져갑니다. 이 pair는 `veth-neutron.service`(systemd)가 부팅할 때 만들고, NetworkManager는 두 인터페이스를 관리하지 않도록(`unmanaged`) 설정합니다.
 - **컴퓨트의 dummy 포트.** 컴퓨트의 `br-mgmt`에는 `enp3s0`과 함께 항상 켜져 있는 `dummy-mgmt`가 꽂혀 있습니다. 랜선이 빠져도 IP가 브리지에 남아서, 컴퓨트가 자기 IP로 붙는 Cinder iSCSI 볼륨(target `10.10.0.14:3260`)이 끊기지 않습니다.
 - **외부망은 NAT으로 인터넷에 나갑니다.** 컨트롤러는 IP 포워딩을 켜고, `10.20.0.0/24`에서 나가는 트래픽을 `wlo1`로 MASQUERADE합니다. 규칙은 `/etc/iptables/rules.v4`에 저장해서 재부팅 뒤에도 유지됩니다.
-- **NAT VIP `10.20.0.1`**은 외부망의 기본 게이트웨이입니다. keepalived가 컨트롤러 3대 중 한 대에 VIP를 올리고, VIP를 가진 노드에서만 NAT 경로가 실제로 쓰입니다.
+- **NAT VIP `10.20.0.1`**은 외부망의 기본 게이트웨이입니다. 호스트에 설치한 keepalived(VRID 52, Kolla 내부 VIP의 keepalived 컨테이너와 별개)가 컨트롤러 3대 중 한 대에 VIP를 올리고, VIP를 가진 노드에서만 NAT 경로가 실제로 쓰입니다. 그 노드의 Wi-Fi 업링크로 인터넷에 못 나가면 다른 컨트롤러가 VIP를 가져갑니다.
 - **컴퓨트 노드에는 qrouter와 br-ex가 없습니다.** VM 트래픽은 VXLAN 터널(관리망)을 타고 컨트롤러의 qrouter로 가서 외부로 나갑니다.
 
 ## 2. 폴더 구조
@@ -63,12 +63,13 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
     │       ├── controllers.yml     # mgmt_if: br-mgmt, 덮개 절전 무시·IP 포워딩 켬
     │       └── computes.yml        # mgmt_if: br-mgmt (포트 enp3s0, dummy-mgmt), 덮개·포워딩 관리 안 함
     ├── vars/
-    │   ├── vault.example.yml       # Vault 비밀값 템플릿 (Slack Webhook, healthchecks.io Ping key·API key)
+    │   ├── vault.example.yml       # Vault 비밀값 템플릿 (Slack Webhook, healthchecks.io Ping key·API key, keepalived 인증 비밀번호)
     │   └── vault.yml               # 실제 비밀값. 템플릿을 복사해 ansible-vault로 암호화 (커밋 제외)
     ├── playbooks/
     │   ├── base.yml                # 호스트 기본 설정 적용 (base role)
     │   ├── uplink.yml              # 업링크 Wi-Fi 안정화·감시 (wifi, net_watchdog, healthchecks role)
     │   ├── mgmt_bridge.yml         # 컴퓨트의 관리망·외부망 IP를 물리 NIC에서 br-mgmt로 옮김
+    │   ├── keepalived.yml          # 컨트롤러 NAT VIP를 keepalived로 관리 (한 대씩, inventory 순서)
     │   └── verify.yml              # 네트워크·기본 설정·업링크 감시 상태 점검 (읽기 전용)
     └── roles/
         ├── base/                   # 호스트 기본 설정 (현재 수동 구성 상태를 코드로 표현)
@@ -87,6 +88,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
         ├── net_watchdog/           # 1분마다 업링크 ping → 끊기면(need-auth 포함) Wi-Fi만 재연결, Slack으로 복구 알림
         ├── healthchecks/           # 노드별 1분 healthchecks.io 핑, API로 check Period·Grace 설정
         ├── mgmt_bridge/            # 컴퓨트 br-mgmt 프로필 생성, IP를 끊김 없이 옮기고 실패하면 되돌리는 전환 스크립트
+        ├── keepalived/             # NAT VIP VRRP 설정·업링크 점검·Slack 인수 알림, 프로필의 고정 VIP 제거
         ├── verify_base/tasks/      # base 설정 점검: 호스트명·이름 해석, 절전, ufw, 포워딩 파일, chrony 동기화
         ├── verify_uplink/tasks/    # uplink 점검: Wi-Fi 절전·재시도 값, watchdog·핑 타이머와 마지막 실행 결과
         └── verify_network/tasks/
@@ -95,7 +97,8 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
             ├── mgmt_addr.yml       # 전체: mgmt_if에 관리망·외부망 IP가 있는지
             ├── compute_bridge.yml  # 컴퓨트: br-mgmt 포트(enp3s0, dummy-mgmt), 부팅 시 자동 연결 프로필
             ├── veth.yml            # 컨트롤러: veth pair, systemd 서비스, NetworkManager
-            └── nat.yml             # 컨트롤러: NAT VIP, IP 포워딩, MASQUERADE
+            ├── nat.yml             # 컨트롤러: NAT VIP, IP 포워딩, MASQUERADE
+            └── keepalived.yml      # 컨트롤러: keepalived 실행·VRRP 상태, 고정 VIP 없음, VIP 보유 노드가 정확히 한 대 (컨트롤러 전체를 점검할 때만)
 ```
 
 점검 태스크는 `조회(get) → 판정(assert)` 쌍으로 되어 있고, 이름도 `<대상> | get …`, `<대상> | assert …` 형식으로 맞췄습니다.
@@ -191,6 +194,23 @@ ansible-playbook playbooks/mgmt_bridge.yml -e mgmt_bridge_allow_switch=true     
 - 전환 뒤 컨트롤러로 ping이 안 되면 기존 `mgmt` 프로필로 되돌립니다. `mgmt`는 지우지 않고 부팅 시 자동 연결만 끕니다. 손으로 되돌리는 명령은 플레이북 상단 주석에 있습니다.
 - 컴퓨트의 `/etc/kolla`에 `enp3s0`이라는 이름이 있으면 멈춥니다. kolla-ansible 배포 호스트의 `globals.yml`·인벤토리에서 컴퓨트의 `network_interface`도 `br-mgmt`로 맞춰야 다음 배포가 IP를 찾습니다. (`neutron_external_interface`는 바꾸지 않습니다)
 
+### NAT VIP keepalived (keepalived)
+
+외부망 게이트웨이 `10.20.0.1`을 keepalived로 컨트롤러 사이에서 옮깁니다. 전에는 ctl1의 NetworkManager 프로필에 고정 주소로 넣어 두어서, ctl1의 Wi-Fi가 끊기면 외부망 VM이 모두 인터넷에 못 나갔습니다.
+
+```bash
+ansible-playbook playbooks/keepalived.yml --ask-vault-pass --check --diff   # 미리보기
+ansible-playbook playbooks/keepalived.yml --ask-vault-pass                  # 적용
+```
+
+- 적용 전에 `vars/vault.yml`에 `vault_keepalived_auth_pass`(영문·숫자 8자, 컨트롤러 공통)를 넣습니다. 비어 있으면 멈춥니다.
+- `serial: 1`과 inventory 순서로 **지금 VIP를 가진 ctl1부터** 한 대씩 적용합니다. 다른 노드가 먼저 켜지면 상대가 없어 MASTER가 되므로, VIP가 두 대에 동시에 뜹니다. `--limit`으로 ctl2·ctl3만 먼저 돌리지 않습니다.
+- VRRP 광고는 관리망 유니캐스트로 주고받고, VRID는 52입니다. Kolla keepalived가 같은 VRID를 쓰고 있으면 멈춥니다.
+- 5초마다 `wlo1`로 `1.1.1.1`/`8.8.8.8`에 ping하고, 3회 연속 실패하면 FAULT가 되어 VIP를 내려놓습니다. `nopreempt`라서 원래 노드가 돌아와도 VIP를 다시 뺏지 않습니다.
+- VIP를 가져간 노드가 Slack으로 알립니다(`vault_slack_webhook_url`). 상태는 `/run/nat-vip.state`, 로그는 `journalctl -t nat-vip -u keepalived`로 봅니다.
+- keepalived가 MASTER나 BACKUP으로 자리잡은 뒤에, `br-mgmt` 프로필에 남은 고정 VIP를 **프로필에서만** 지웁니다. 지금 떠 있는 주소는 keepalived가 이어받고, `br-mgmt`를 다시 올리지 않습니다.
+- VIP가 옮겨 가도 NAT이 되려면 VIP를 받을 수 있는 컨트롤러 모두에 MASQUERADE 규칙이 있어야 합니다. `verify.yml`의 `nat.yml` 점검으로 확인합니다.
+
 ### 점검 (verify)
 
 ```bash
@@ -216,6 +236,6 @@ ansible-playbook playbooks/verify.yml --list-hosts            # 대상 호스트
 - 하나라도 실패하면 종료 코드가 0이 아니므로 스크립트에서 `&&`로 이어 쓸 수 있습니다.
 - 실패한 호스트는 그 지점에서 점검이 멈춥니다. 원인을 고친 뒤 다시 실행합니다.
 
-`verify.yml`은 vault 비밀번호가 필요 없습니다. uplink를 아직 적용하지 않은 노드는 `verify_uplink` 항목에서 실패합니다.
+`verify.yml`은 vault 비밀번호가 필요 없습니다. uplink를 아직 적용하지 않은 노드는 `verify_uplink` 항목에서, keepalived를 아직 적용하지 않은 컨트롤러는 `verify_network`의 keepalived 항목에서 실패합니다.
 
 `verify.yml`은 조회만 하고 시스템을 바꾸지 않으므로 언제 실행해도 안전합니다. 네트워크 설정을 바꾼 직후, 노드를 재부팅한 뒤, kolla-ansible 배포 전에 실행하는 것을 권장합니다.

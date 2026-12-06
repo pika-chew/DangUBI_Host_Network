@@ -1,0 +1,19 @@
+# NAT VIP(외부망 게이트웨이) keepalived — controllers
+# 비밀값은 vars/vault.yml (vault_keepalived_auth_pass, vault_slack_webhook_url)
+# 미리보기: ansible-playbook playbooks/keepalived.yml --ask-vault-pass --check --diff
+# 적용:     ansible-playbook playbooks/keepalived.yml --ask-vault-pass
+#
+# ⚠️ 처음 적용할 때는 지금 VIP 를 가진 노드(ctl1)부터 한 대씩 적용한다.
+#    다른 노드가 먼저 켜지면 상대가 없어 MASTER 가 되고, ctl1 의 고정 주소와 VIP 가 두 대에 동시에 뜬다.
+#    serial: 1 + inventory 순서(ctl1 → ctl2 → ctl3)가 이 순서를 지킨다. --limit 으로 다른 노드만 먼저 돌리지 않는다.
+# 🚨 NetworkManager 재시작, br-mgmt 재적용, Kolla 설정 변경은 하지 않는다.
+
+- name: NAT VIP with keepalived
+  hosts: controllers
+  gather_facts: false
+  serial: 1
+  order: inventory
+  vars_files:
+    - ../vars/vault.yml
+  roles:
+    - keepalived

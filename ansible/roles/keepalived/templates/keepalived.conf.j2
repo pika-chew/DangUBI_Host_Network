@@ -1,0 +1,50 @@
+# Managed by Ansible (roles/keepalived). 직접 고치지 말고 role 을 고친다.
+# NAT VIP {{ keepalived_vip }} (외부망 게이트웨이). 내부 VIP 는 Kolla keepalived 컨테이너가 따로 관리한다.
+
+global_defs {
+    router_id {{ inventory_hostname }}
+    script_user root
+    enable_script_security
+}
+
+# 업링크(Wi-Fi)로 인터넷에 못 나가면 FAULT 가 되어 VIP 를 내려놓는다
+vrrp_script chk_uplink {
+    script "{{ keepalived_check_script }}"
+    interval {{ keepalived_check_interval }}
+    timeout {{ keepalived_check_interval + 3 }}
+    fall {{ keepalived_check_fall }}
+    rise {{ keepalived_check_rise }}
+}
+
+vrrp_instance NAT_VIP {
+    # 원래 노드가 돌아와도 VIP 를 다시 뺏지 않는다 (전환할 때마다 NAT 세션이 끊기므로 최소화)
+    # nopreempt 는 state BACKUP 일 때만 동작한다
+    state BACKUP
+    nopreempt
+    interface {{ keepalived_if }}
+    virtual_router_id {{ keepalived_vrid }}
+    priority {{ keepalived_priority }}
+    advert_int 1
+
+    unicast_src_ip {{ keepalived_unicast_src }}
+    unicast_peer {
+{% for peer in keepalived_unicast_peers %}
+        {{ peer }}
+{% endfor %}
+    }
+
+    authentication {
+        auth_type PASS
+        auth_pass {{ keepalived_auth_pass[:8] }}
+    }
+
+    virtual_ipaddress {
+        {{ keepalived_vip }}/{{ keepalived_vip_prefix }} dev {{ keepalived_if }}
+    }
+
+    track_script {
+        chk_uplink
+    }
+
+    notify {{ keepalived_notify_script }}
+}

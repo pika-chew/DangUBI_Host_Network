@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Managed by Ansible (roles/keepalived).
+# keepalived vrrp_script: 업링크로 인터넷에 나갈 수 있으면 0, 아니면 1
+for t in {{ keepalived_check_targets | map('quote') | join(' ') }}; do
+  ping -n -q -I {{ keepalived_check_if | quote }} -c 1 -W 2 "$t" >/dev/null 2>&1 && exit 0
+done
+exit 1

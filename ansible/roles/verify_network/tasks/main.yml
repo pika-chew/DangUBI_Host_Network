@@ -19,3 +19,7 @@
 - name: IP forwarding and NAT (controllers only)
   ansible.builtin.include_tasks: nat.yml
   when: "'controllers' in group_names"
+
+- name: NAT VIP keepalived (controllers only)
+  ansible.builtin.include_tasks: keepalived.yml
+  when: "'controllers' in group_names"

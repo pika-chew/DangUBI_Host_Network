@@ -1,0 +1,43 @@
+---
+# NAT VIP (외부망 게이트웨이) keepalived — controllers 전용
+# 호스트에 apt 로 설치하는 keepalived. Kolla 의 keepalived 컨테이너(내부 VIP, /etc/kolla/keepalived)와는 따로 동작한다.
+# 🚨 Kolla 설정은 건드리지 않는다. VRID 만 겹치지 않으면 같은 br-mgmt 위에서 함께 돈다.
+
+keepalived_if: "{{ mgmt_if }}"                 # VIP 를 올릴 인터페이스 (controllers: br-mgmt)
+keepalived_vip: "{{ nat_vip }}"
+keepalived_vip_prefix: "{{ net_prefix }}"      # 기존 수동 설정과 같은 /24 (이미 떠 있는 주소를 그대로 이어받기 위해)
+
+# Kolla 내부 VIP 가 51 을 쓴다. 겹치면 두 VRRP 가 서로를 같은 그룹으로 보고 VIP 가 엉킨다
+keepalived_vrid: 52
+keepalived_kolla_conf: /etc/kolla/keepalived/keepalived.conf   # VRID 충돌 점검용으로 읽기만 함
+
+# 동시에 올라올 때만 쓰이는 순위 (nopreempt 라 평소에는 지금 가진 노드가 계속 가진다)
+# inventory 순서대로 ctl1 150, ctl2 140, ctl3 130
+keepalived_priority: "{{ 150 - (groups['controllers'].index(inventory_hostname) * 10) }}"
+
+# VRRP 광고는 관리망 유니캐스트로 주고받는다 (다른 컨트롤러의 mgmt_ip)
+keepalived_unicast_src: "{{ mgmt_ip }}"
+keepalived_unicast_peers: >-
+  {{ groups['controllers'] | difference([inventory_hostname])
+     | map('extract', hostvars, 'mgmt_ip') | list }}
+
+# VRRP 인증 비밀번호 (PASS 방식은 앞 8자만 쓴다). 값은 vars/vault.yml
+keepalived_auth_pass: "{{ vault_keepalived_auth_pass | default('') }}"
+
+# 업링크 점검: uplink_if 로 이 중 하나라도 ping 되면 정상
+# 연속 fall 회 실패하면 FAULT → VIP 를 내려놓고, Wi-Fi 가 살아 있는 다른 컨트롤러가 가져간다
+keepalived_check_if: "{{ uplink_if }}"
+keepalived_check_targets:
+  - 1.1.1.1
+  - 8.8.8.8
+keepalived_check_interval: 5     # 초
+keepalived_check_fall: 3         # 약 15초 끊기면 넘김
+keepalived_check_rise: 2
+
+# VIP 를 가져갔을 때 Slack 알림. 빈 문자열이면 알리지 않는다
+keepalived_slack_webhook_url: "{{ vault_slack_webhook_url | default('') }}"
+
+keepalived_conf_path: /etc/keepalived/keepalived.conf
+keepalived_check_script: /etc/keepalived/nat-vip-check.sh
+keepalived_notify_script: /etc/keepalived/nat-vip-notify.sh
+keepalived_env_path: /etc/keepalived/nat-vip.env
