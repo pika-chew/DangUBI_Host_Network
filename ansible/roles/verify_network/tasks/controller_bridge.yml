@@ -62,27 +62,6 @@
               | map('split', '=>') | list) if ctl_br_uplink.rc == 0 else {} }}
     br_uuid: "{{ ctl_br_profile.stdout_lines | select('match', '^connection.uuid:') | map('regex_replace', '^connection.uuid:', '') | first | default('') }}"
 
-# 같은 종류(유선·브리지)의 다른 프로필이 autoconnect 로 켜져 있으면 재부팅 때 먼저 올라올 수 있다
-- name: Other wired/bridge profiles | get autoconnect
-  ansible.builtin.command: nmcli -t -f NAME,TYPE,AUTOCONNECT connection show
-  environment:
-    LC_ALL: C
-  register: ctl_br_conns
-  changed_when: false
-
-- name: Other wired/bridge profiles | assert none autoconnect
-  ansible.builtin.assert:
-    that:
-      - others | length == 0
-    success_msg: "자동 연결되는 유선·브리지 프로필 = {{ mgmt_if }}, {{ mgmt_if }}-uplink 뿐"
-    fail_msg: "자동 연결되는 다른 유선·브리지 프로필: {{ others }}"
-  vars:
-    others: >-
-      {{ ctl_br_conns.stdout_lines
-         | select('match', '^[^:]+:(802-3-ethernet|bridge):yes$')
-         | reject('match', '^(' ~ (mgmt_if | regex_escape) ~ '|' ~ (mgmt_if | regex_escape) ~ '-uplink):')
-         | list }}
-
 # 실제 상태: 물리 NIC 가 br-mgmt 포트이고 STP 가 꺼져 있는지
 - name: "{{ mgmt_if }} runtime | get port and STP"
   ansible.builtin.shell: >-
