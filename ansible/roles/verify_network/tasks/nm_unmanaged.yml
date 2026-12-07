@@ -1,0 +1,53 @@
+---
+# NetworkManager 관리 제외 점검 (모든 노드)
+# 목록은 group_vars 의 nm_unmanaged_common + nm_unmanaged_extra (nm_unmanaged role 과 같은 값)
+
+# 파일이 있어도 이름순으로 뒤에 오는 다른 conf.d 파일이 같은 키를 덮으면 무시된다 → 실제 적용 값을 본다
+- name: NM unmanaged-devices | get effective config
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    NetworkManager --print-config
+    | sed -n '/^\[keyfile\]/,/^\[/p'
+    | sed -n 's/^unmanaged-devices=//p'
+  args:
+    executable: /bin/bash
+  register: nm_unmanaged_eff
+  changed_when: false
+
+- name: NM unmanaged-devices | assert effective value matches list
+  ansible.builtin.assert:
+    that:
+      - nm_unmanaged_eff.stdout == nm_unmanaged_expected
+    success_msg: "unmanaged-devices = 목록 {{ nm_unmanaged_list | length }}개"
+    fail_msg: "실제 unmanaged-devices = '{{ nm_unmanaged_eff.stdout }}', 기대값 = '{{ nm_unmanaged_expected }}'"
+  vars:
+    nm_unmanaged_list: "{{ nm_unmanaged_common + nm_unmanaged_extra }}"
+    nm_unmanaged_expected: "{{ nm_unmanaged_list | map('regex_replace', '^', 'interface-name:') | join(';') }}"
+
+- name: NM devices | get state
+  ansible.builtin.command: nmcli -t -f DEVICE,STATE device
+  environment:
+    LC_ALL: C
+  register: nm_unmanaged_dev
+  changed_when: false
+
+# 목록에 걸리는 장치는 unmanaged, 관리망·업링크 장치는 unmanaged 가 아니어야 한다
+- name: NM devices | assert listed unmanaged and protected managed
+  ansible.builtin.assert:
+    that:
+      - nm_unmanaged_bad_listed | length == 0
+      - nm_unmanaged_bad_protected | length == 0
+    success_msg: "관리 제외 장치 {{ nm_unmanaged_listed | length }}개 unmanaged, 보호 장치 {{ nm_unmanaged_protected_names }} 관리 중"
+    fail_msg: >-
+      unmanaged 여야 하는데 아닌 장치: {{ nm_unmanaged_bad_listed }} /
+      관리 중이어야 하는데 unmanaged 인 장치: {{ nm_unmanaged_bad_protected }}
+  vars:
+    nm_unmanaged_rx: >-
+      ^({{ (nm_unmanaged_common + nm_unmanaged_extra) | map('regex_escape') | map('replace', '\*', '.*') | join('|') }}):
+    nm_unmanaged_protected_names: >-
+      {{ [mgmt_if, mgmt_phys_if | default(''), mgmt_keep_if | default(''), uplink_if] | reject('equalto', '') | list }}
+    nm_unmanaged_listed: "{{ nm_unmanaged_dev.stdout_lines | select('match', nm_unmanaged_rx) | list }}"
+    nm_unmanaged_bad_listed: "{{ nm_unmanaged_listed | reject('search', ':unmanaged$') | list }}"
+    nm_unmanaged_bad_protected: >-
+      {{ nm_unmanaged_protected_names | map('regex_replace', '$', ':unmanaged')
+         | select('in', nm_unmanaged_dev.stdout_lines) | list }}
