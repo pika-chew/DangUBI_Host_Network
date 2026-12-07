@@ -10,3 +10,6 @@ base_ip_forward: false         # 포워딩 불필요. 지금 켜져 있어도 �
 
 # nm_unmanaged role: 공통 목록만 (veth 없음)
 nm_unmanaged_extra: []
+
+# verify: Tailscale 서브넷 광고 없음
+tailscale_advertise_routes: []
