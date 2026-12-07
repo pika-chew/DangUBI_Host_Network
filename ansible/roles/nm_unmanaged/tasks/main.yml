@@ -1,0 +1,28 @@
+---
+# 순서: 보호 대상 확인 → 99-openstack.conf → (바뀌었으면) 설정만 다시 읽기
+# 🚨 NetworkManager restart, nmcli con up/down 은 하지 않는다 (Wi-Fi 가 Ansible 접속 경로).
+# 파일 내용은 손으로 만든 기존 파일과 글자까지 같게 맞췄다. 주석을 넣지 않은 이유도 changed=0 을 지키기 위해서다.
+
+# 와일드카드(예: br-*)로 걸리는 경우까지 잡는다: 패턴의 * 를 정규식 .* 로 바꿔 비교
+- name: nm_unmanaged | assert protected devices are not listed
+  ansible.builtin.assert:
+    that:
+      - nm_unmanaged_hits | length == 0
+    fail_msg: >-
+      관리 제외 목록에 보호 대상 장치가 걸립니다: {{ nm_unmanaged_hits }}
+      (보호 대상 {{ nm_unmanaged_protected }}, 목록 {{ nm_unmanaged_devices }})
+    quiet: true
+  vars:
+    # 목록 전체를 정규식 하나로: ^(br-ex|qvo.*|...)$
+    nm_unmanaged_rx: >-
+      ^({{ nm_unmanaged_devices | map('regex_escape') | map('replace', '\*', '.*') | join('|') }})$
+    nm_unmanaged_hits: "{{ nm_unmanaged_protected | select('match', nm_unmanaged_rx) | list }}"
+
+- name: nm_unmanaged | 99-openstack.conf
+  ansible.builtin.template:
+    src: 99-openstack.conf.j2
+    dest: "{{ nm_unmanaged_conf_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload NetworkManager config
