@@ -38,6 +38,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
 - **모든 노드는 1Gbps 허브·L2 스위치 하나로 연결됩니다.** 관리망과 외부망이 같은 L2 세그먼트를 공유합니다.
 - **관리망과 외부망은 같은 인터페이스를 씁니다.** 모든 노드에서 유선 NIC(컨트롤러 `enp2s0`, 컴퓨트 `enp3s0`)를 포트로 둔 `br-mgmt` 브리지에 두 대역의 IP가 함께 붙습니다.
 - **컨트롤러의 veth pair.** `veth-host`는 `br-mgmt`에 포트로 꽂히고, 반대쪽 `veth-neutron`은 Neutron이 외부 인터페이스로 가져갑니다. 이 pair는 `veth-neutron.service`(systemd)가 부팅할 때 만들고, NetworkManager는 두 인터페이스를 관리하지 않도록(`unmanaged`) 설정합니다.
+- **NetworkManager 관리 제외.** OVS·Neutron·Nova가 만드는 장치(`br-ex`, `br-int`, `br-tun`, `ovs-system`, `qvo*`, `qvb*`, `qbr*`, `tap*`, `vxlan*`)와 컨트롤러의 veth pair는 `/etc/NetworkManager/conf.d/99-openstack.conf`로 관리 대상에서 뺍니다. 관리 대상이면 NetworkManager가 자동 프로필·DHCP를 시도하거나 링크를 내렸다 올려서 외부망 경로가 끊길 수 있습니다.
 - **컴퓨트의 dummy 포트.** 컴퓨트의 `br-mgmt`에는 `enp3s0`과 함께 항상 켜져 있는 `dummy-mgmt`가 꽂혀 있습니다. 랜선이 빠져도 IP가 브리지에 남아서, 컴퓨트가 자기 IP로 붙는 Cinder iSCSI 볼륨(target `10.10.0.14:3260`)이 끊기지 않습니다.
 - **외부망은 NAT으로 인터넷에 나갑니다.** 컨트롤러는 IP 포워딩을 켜고, `10.20.0.0/24`에서 나가는 트래픽을 `wlo1`로 MASQUERADE합니다. VIP가 어느 컨트롤러로 넘어가도 NAT이 되도록 3대 모두 같은 규칙을 둡니다. 규칙은 `/etc/iptables/rules.v4`(MASQUERADE 한 줄과 ACCEPT 기본 정책만)에 두고, 부팅 때 `netfilter-persistent`가 복원합니다. Tailscale 규칙은 이 파일에 넣지 않고 tailscaled가 시작하며 직접 만듭니다.
 - **NAT VIP `10.20.0.1`**은 외부망의 기본 게이트웨이입니다. 호스트에 설치한 keepalived(VRID 52, Kolla 내부 VIP의 keepalived 컨테이너와 별개)가 컨트롤러 3대 중 한 대에 VIP를 올리고, VIP를 가진 노드에서만 NAT 경로가 실제로 쓰입니다. 그 노드의 Wi-Fi 업링크로 인터넷에 못 나가거나, IP 포워딩이나 MASQUERADE 규칙이 없으면 다른 컨트롤러가 VIP를 가져갑니다.
@@ -59,8 +60,8 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
     │   ├── hosts.example.yml       # 인벤토리 템플릿 (controllers / computes 그룹, 호스트별 IP)
     │   ├── hosts.yml               # 실제 인벤토리. 템플릿을 복사해 만듦 (커밋 제외)
     │   └── group_vars/
-    │       ├── all.yml             # 공통: uplink_if, ext_cidr, nat_vip, net_prefix, mgmt_cidr
-    │       ├── controllers.yml     # mgmt_if: br-mgmt, 덮개 절전 무시·IP 포워딩 켬
+    │       ├── all.yml             # 공통: uplink_if, ext_cidr, nat_vip, net_prefix, mgmt_cidr, NM 관리 제외 공통 목록
+    │       ├── controllers.yml     # mgmt_if: br-mgmt (포트 enp2s0), 덮개 절전 무시·IP 포워딩 켬, NM 관리 제외에 veth 추가
     │       └── computes.yml        # mgmt_if: br-mgmt (포트 enp3s0, dummy-mgmt), 덮개·포워딩 관리 안 함
     ├── vars/
     │   ├── vault.example.yml       # Vault 비밀값 템플릿 (Slack Webhook, healthchecks.io Ping key·API key, keepalived 인증 비밀번호)
@@ -71,6 +72,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
     │   ├── mgmt_bridge.yml         # 컴퓨트의 관리망·외부망 IP를 물리 NIC에서 br-mgmt로 옮김
     │   ├── nat.yml                 # 컨트롤러 외부망 MASQUERADE와 부팅 시 복원 (nat role, 한 대씩)
     │   ├── keepalived.yml          # 컨트롤러 NAT VIP를 keepalived로 관리 (한 대씩, inventory 순서)
+    │   ├── nm_unmanaged.yml        # NetworkManager 관리 제외 장치 (99-openstack.conf, 모든 노드, 한 대씩)
     │   └── verify.yml              # 네트워크·기본 설정·업링크 감시 상태 점검 (읽기 전용)
     └── roles/
         ├── base/                   # 호스트 기본 설정 (현재 수동 구성 상태를 코드로 표현)
@@ -85,18 +87,20 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
         │       ├── firewall.yml    # ufw 비활성 (미설치 노드는 건너뜀)
         │       ├── sysctl.yml      # 컨트롤러: net.ipv4.ip_forward=1 (99-forward.conf)
         │       └── chrony.yml      # chrony 설치·실행, NTP 소스 파일
-        ├── wifi/                   # Wi-Fi 절전 끔, 자동 연결 무한 재시도 (연결을 끊지 않고 값만 바꿈)
+        ├── wifi/                   # Wi-Fi 절전 끔, 자동 연결 무한 재시도 (연결을 끊지 않고 값만 바꿈), 전역 기본값 drop-in
         ├── net_watchdog/           # 1분마다 업링크 ping → 끊기면(need-auth 포함) Wi-Fi만 재연결, Slack으로 복구 알림
         ├── healthchecks/           # 노드별 1분 healthchecks.io 핑, API로 check Period·Grace 설정
         ├── mgmt_bridge/            # 컴퓨트 br-mgmt 프로필 생성, IP를 끊김 없이 옮기고 실패하면 되돌리는 전환 스크립트
         ├── nat/                    # MASQUERADE 규칙, netfilter-persistent enable, rules.v4 관리 파일 (reload·iptables-save 안 함)
+        ├── nm_unmanaged/           # 99-openstack.conf (그룹별 목록, 보호 장치가 걸리면 실패), 바뀌면 nmcli general reload conf
         ├── keepalived/             # NAT VIP VRRP 설정·게이트웨이 점검(포워딩·MASQUERADE·업링크)·Slack 인수 알림, 프로필의 고정 VIP 제거
         ├── verify_base/tasks/      # base 설정 점검: 호스트명·이름 해석, 절전, ufw, 포워딩 파일, chrony 동기화
-        ├── verify_uplink/tasks/    # uplink 점검: Wi-Fi 절전·재시도 값, watchdog·핑 타이머와 마지막 실행 결과
+        ├── verify_uplink/tasks/    # uplink 점검: Wi-Fi 절전·재시도 값, NM 기본 절전 값, watchdog·핑 타이머와 마지막 실행 결과
         └── verify_network/tasks/
             ├── main.yml            # 점검 순서. 노드 종류별 항목은 group_names로 선택
             ├── route.yml           # 전체: 기본 경로가 uplink_if인지
             ├── mgmt_addr.yml       # 전체: mgmt_if에 관리망·외부망 IP가 있는지
+            ├── nm_unmanaged.yml    # 전체: 실제 적용된 unmanaged-devices 값, 목록 장치 unmanaged·보호 장치 관리 중
             ├── compute_bridge.yml  # 컴퓨트: br-mgmt 포트(enp3s0, dummy-mgmt), 부팅 시 자동 연결 프로필
             ├── veth.yml            # 컨트롤러: veth pair, systemd 서비스, NetworkManager
             ├── nat.yml             # 컨트롤러: NAT VIP, IP 포워딩, MASQUERADE(실행·저장), FORWARD 정책, 부팅 복원 서비스, Tailscale 훅·저장 규칙
@@ -157,7 +161,7 @@ Wi-Fi가 자주 끊기는 문제를 줄이고, 끊기면 스스로 다시 연결
 
 | role (태그) | 하는 일 |
 |---|---|
-| `wifi` (`wifi`) | 현재 Wi-Fi 프로필에 `802-11-wireless.powersave 2`(절전 끔), `connection.autoconnect-retries 0`(무한 재시도)을 넣고, 지금 연결은 `iw`로 드라이버 절전만 바로 끕니다. NetworkManager 기본값 drop-in(`/etc/NetworkManager/conf.d/99-wifi-powersave-off.conf`)도 둡니다 |
+| `wifi` (`wifi`) | 현재 Wi-Fi 프로필에 `802-11-wireless.powersave 2`(절전 끔), `connection.autoconnect-retries 0`(무한 재시도)을 넣고, 지금 연결은 `iw`로 드라이버 절전만 바로 끕니다. NetworkManager 기본값 drop-in(`/etc/NetworkManager/conf.d/zz-wifi-powersave-off.conf`)도 둡니다. conf.d는 이름순으로 읽어 나중 파일이 이기므로, Ubuntu의 `default-wifi-powersave-on.conf`보다 뒤에 오도록 `zz-`로 시작합니다. 예전 이름 `99-wifi-powersave-off.conf`는 지웁니다 |
 | `net_watchdog` (`watchdog`) | `net-watchdog.timer`가 1분마다 `uplink_if`로 `1.1.1.1`/`8.8.8.8`에 ping합니다. 연속 3회 실패하면 Wi-Fi 프로필만 다시 올리고(`nmcli connection up`), 끊긴 동안 5회마다 다시 시도합니다. `need-auth`로 멈춘 상태면 바로 재연결하고, 연결 진행 중이면 한 번은 기다렸다가 그래도 그대로면 재연결합니다. 복구되면 끊긴 시간, 복구 방법(워치독 재연결/NM 자체 복구), 끊겼을 때 NM 상태, Wi-Fi 이벤트 로그를 Slack 메시지(Block Kit)로 보냅니다. 끊김 알림은 보내지 않습니다(Alertmanager `HostUplinkDown` 담당). 1차 때 손으로 설치한 `wifi-recover`가 있으면 끄고 지웁니다 |
 | `healthchecks` (`healthchecks`) | `healthchecks-ping.timer`가 1분마다 `https://hc-ping.com/<ping-key>/<호스트명>?create=1`로 핑합니다. 노드가 꺼졌거나 워치독이 복구하지 못하고 오래 끊긴 경우 healthchecks.io가 알립니다. API 키가 있으면 작업자 PC에서 Management API로 check의 Period 1분, Grace 5분, 알림 연결(모든 integration)을 설정합니다. 약 6분 동안 핑이 없으면 알리므로, 워치독이 3~4분 안에 고치는 짧은 끊김에는 알리지 않습니다. 1차 때 손으로 설치한 `heartbeat`(`HC_PING_URL`을 쓰는 것)가 있으면 끄고 지웁니다 |
 
@@ -181,6 +185,21 @@ healthchecks.io에서 할 일:
 2. Integrations에서 Slack을 먼저 연결합니다. 플레이북이 check에 모든 integration을 붙입니다.
 3. Project Settings에서 Ping key를 `vault_healthchecks_ping_key`에, **read-write** API key를 `vault_healthchecks_api_key`에 넣습니다.
 4. 적용하면 호스트명(`os-ctl1` 등)으로 check가 생기고 Period 1분, Grace 5분으로 설정됩니다. API key를 비워 두면 이 설정을 건너뛰므로, 화면에서 직접 바꿔야 합니다. 주기를 줄일 때는 플레이북을 먼저 적용하고 화면을 나중에 바꿉니다. (반대 순서면 그 사이 down 오알림) (자동 생성 기본값은 Period 1일이라 그대로 두면 하루 뒤에야 알립니다)
+
+### NetworkManager 관리 제외 (nm_unmanaged)
+
+OVS·Neutron·Nova가 만드는 장치와 컨트롤러의 veth pair를 NetworkManager가 건드리지 않게 `/etc/NetworkManager/conf.d/99-openstack.conf`를 관리합니다.
+
+```bash
+ansible-playbook playbooks/nm_unmanaged.yml --check --diff --limit os-ctl2   # 미리보기 (컨트롤러는 changed=0)
+ansible-playbook playbooks/nm_unmanaged.yml                                  # 적용 (serial 1)
+```
+
+- 목록은 `group_vars/all.yml`의 `nm_unmanaged_common`(공통)과 그룹별 `nm_unmanaged_extra`(컨트롤러: `veth-neutron`, `veth-host`)를 합친 것입니다. 파일 내용은 손으로 만든 기존 파일과 글자까지 같게 만들어서, 컨트롤러는 `changed=0`이 정상입니다.
+- `mgmt_if`, 물리 NIC(`mgmt_phys_if`), `dummy-mgmt`, `uplink_if`가 목록에(와일드카드 포함) 걸리면 실패로 멈춥니다. 이 장치가 unmanaged가 되면 관리망이나 업링크가 끊깁니다.
+- 파일이 바뀐 노드만 `nmcli general reload conf`로 설정을 다시 읽습니다. NetworkManager 재시작과 연결 재활성화는 하지 않습니다.
+- 컴퓨트의 예전 파일에 있던 `enp2s0`(쓰지 않는 두 번째 NIC)은 목록에서 뺐습니다. 처음 적용하면 컴퓨트만 changed가 나고, 이후 NetworkManager가 `enp2s0`을 관리합니다.
+- NetworkManager는 conf.d 파일을 이름순으로 읽고 같은 키는 나중 파일이 이깁니다. 그래서 verify는 파일이 아니라 `NetworkManager --print-config`의 실제 적용 값을 비교합니다.
 
 ### 컴퓨트 관리망 브리지 (mgmt_bridge)
 
