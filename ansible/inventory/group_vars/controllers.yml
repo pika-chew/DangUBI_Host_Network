@@ -11,3 +11,8 @@ base_ip_forward: true          # 외부망 NAT 게이트웨이 역할 → 포워
 nm_unmanaged_extra:
   - veth-neutron
   - veth-host
+
+# verify: Tailscale 로 광고하는 서브넷 (작업자 PC → Horizon·API·floating IP). 3대가 같은 대역을 광고해 서로 대비한다
+tailscale_advertise_routes:
+  - "{{ mgmt_cidr }}"
+  - "{{ ext_cidr }}"

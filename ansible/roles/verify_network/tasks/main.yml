@@ -8,6 +8,9 @@
 - name: Management interface addresses
   ansible.builtin.include_tasks: mgmt_addr.yml
 
+- name: Tailscale settings
+  ansible.builtin.include_tasks: tailscale.yml
+
 - name: NetworkManager unmanaged devices
   ansible.builtin.include_tasks: nm_unmanaged.yml
 

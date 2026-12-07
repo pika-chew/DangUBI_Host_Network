@@ -29,7 +29,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
 | 외부망 | `10.20.0.0/24` | Neutron 외부망. VM의 floating IP 대역 |
 | 내부 VIP | `10.10.0.10` | 관리망 VIP (keepalived). 컨트롤러 중 한 대가 보유 |
 | NAT VIP | `10.20.0.1` | 외부망의 게이트웨이 (keepalived). 컨트롤러 중 한 대가 보유 |
-| Ansible 제어 | Tailscale (`100.x.x.x`) | 작업자 PC에서 각 노드로 SSH 접속 |
+| Ansible 제어 | Tailscale (`100.x.x.x`) | 작업자 PC에서 각 노드로 SSH 접속. 컨트롤러 3대가 관리망·외부망 대역을 서브넷 라우터로 광고 |
 
 ![OpenStack 클러스터 네트워크 구성도](docs/images/network-topology.jpg)
 
@@ -102,6 +102,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
             ├── main.yml            # 점검 순서. 노드 종류별 항목은 group_names로 선택
             ├── route.yml           # 전체: 기본 경로가 uplink_if인지
             ├── mgmt_addr.yml       # 전체: mgmt_if에 관리망·외부망 IP가 있는지
+            ├── tailscale.yml       # 전체: tailscaled, accept-routes·accept-dns·ssh·shields-up 끔, 광고 대역(컨트롤러만 관리망·외부망), 테이블 52에 클러스터 대역 없음
             ├── nm_unmanaged.yml    # 전체: 실제 적용된 unmanaged-devices 값, 목록 장치 unmanaged·보호 장치 관리 중
             ├── compute_bridge.yml  # 컴퓨트: br-mgmt 포트(enp3s0, dummy-mgmt), 부팅 시 자동 연결 프로필
             ├── controller_bridge.yml # 컨트롤러: br-mgmt 프로필 값(IP·never-default·STP), br-mgmt-uplink(enp2s0 → br-mgmt), 다른 유선 자동 연결 없음
@@ -292,6 +293,8 @@ ansible-playbook playbooks/verify.yml --list-hosts            # 대상 호스트
 - 실패한 호스트는 그 지점에서 점검이 멈춥니다. 원인을 고친 뒤 다시 실행합니다.
 
 `verify.yml`은 vault 비밀번호가 필요 없습니다. uplink를 아직 적용하지 않은 노드는 `verify_uplink` 항목에서, keepalived를 아직 적용하지 않은 컨트롤러는 `verify_network`의 keepalived 항목에서, nat를 아직 적용하지 않은 컨트롤러는 rules.v4의 Tailscale 규칙 항목에서 실패합니다.
+
+Tailscale 설정도 코드로 바꾸지 않고 점검만 합니다(Ansible 접속 경로라서). 노드는 다른 노드가 광고하는 경로를 받지 않아야(`accept-routes` 끔) 관리망·외부망 트래픽이 Tailscale로 새지 않습니다. 자동 업데이트는 켜 둔 상태라 점검하지 않습니다.
 
 컨트롤러의 `br-mgmt`·`br-mgmt-uplink` NetworkManager 프로필은 코드로 관리하지 않고 점검만 합니다. 프로필을 다시 활성화하면 관리망·외부망 IP, VIP, veth 포트가 한꺼번에 흔들리기 때문입니다. 점검에 실패하면 `nmcli connection modify`로 저장값만 고치고, 실제 반영은 다음 재부팅 때 확인합니다.
 

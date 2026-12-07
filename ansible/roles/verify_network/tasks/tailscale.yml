@@ -1,0 +1,71 @@
+---
+# Tailscale 설정 점검 (모든 노드, 읽기 전용)
+# Tailscale 은 Ansible 접속 경로라서 설정은 코드로 바꾸지 않고 점검만 한다.
+# 자동 업데이트(AutoUpdate)는 켜 두기로 해서 보지 않는다.
+
+- name: tailscaled | get service state
+  ansible.builtin.shell: systemctl is-enabled tailscaled; systemctl is-active tailscaled
+  register: ts_svc
+  changed_when: false
+  failed_when: false
+
+- name: tailscaled | assert enabled and active
+  ansible.builtin.assert:
+    that:
+      - ts_svc.stdout_lines == ['enabled', 'active']
+    success_msg: "tailscaled enabled, active"
+    fail_msg: "tailscaled = {{ ts_svc.stdout_lines | join(' / ') }}"
+
+- name: Tailscale prefs | get
+  ansible.builtin.command: tailscale debug prefs
+  register: ts_prefs
+  changed_when: false
+  failed_when: false
+
+# RouteAll = --accept-routes: 켜지면 다른 노드가 광고하는 10.10/10.20 이 테이블 52 로 들어와 클러스터 통신이 Tailscale 로 샌다
+# CorpDNS = --accept-dns: 켜지면 MagicDNS 가 노드 DNS 를 가져간다
+# RunSSH·ShieldsUp: 바뀌면 일반 SSH(Ansible) 접속이 막힐 수 있다
+# NetfilterMode 2 = on: tailscaled 가 ts-* iptables 규칙을 직접 만든다 (rules.v4 에 넣지 않는 전제)
+- name: Tailscale prefs | assert expected values
+  ansible.builtin.assert:
+    that:
+      - ts_prefs.rc == 0
+      - p.RouteAll == false
+      - p.CorpDNS == false
+      - p.ExitNodeID | default('') == ''
+      - p.RunSSH == false
+      - p.ShieldsUp == false
+      - p.NetfilterMode == 2
+      - (p.AdvertiseRoutes | default([], true) | sort) == (tailscale_advertise_routes | default([]) | sort)
+    success_msg: >-
+      accept-routes off, accept-dns off, exit-node 없음, ssh off, shields-up off, netfilter on,
+      광고 {{ p.AdvertiseRoutes | default([], true) }}
+    fail_msg: >-
+      RouteAll={{ p.RouteAll | default('?') }} CorpDNS={{ p.CorpDNS | default('?') }}
+      ExitNodeID='{{ p.ExitNodeID | default('?') }}' RunSSH={{ p.RunSSH | default('?') }}
+      ShieldsUp={{ p.ShieldsUp | default('?') }} NetfilterMode={{ p.NetfilterMode | default('?') }}
+      AdvertiseRoutes={{ p.AdvertiseRoutes | default(none) }} (기대 {{ tailscale_advertise_routes | default([]) }})
+      {{ ts_prefs.stderr }}
+  vars:
+    p: "{{ ts_prefs.stdout | from_json if ts_prefs.rc == 0 else {} }}"
+
+# accept-routes 가 꺼져 있어도 실제로 클러스터 대역 경로가 Tailscale 테이블(52)에 없는지 본다
+- name: Tailscale route table 52 | get
+  ansible.builtin.command: ip route show table 52
+  register: ts_table52
+  changed_when: false
+  failed_when: false        # 테이블이 비어 있으면 rc≠0 일 수 있음
+
+- name: Tailscale route table 52 | assert no cluster subnets
+  ansible.builtin.assert:
+    that:
+      - leaked | length == 0
+    success_msg: "테이블 52 에 {{ mgmt_cidr }}, {{ ext_cidr }} 경로 없음"
+    fail_msg: "Tailscale 테이블 52 로 새는 클러스터 경로: {{ leaked }}"
+  vars:
+    # /24 대역 기준: 앞 세 옥텟이 같은 경로(대역 자체, 그 안의 /32 등)를 찾는다
+    prefixes: "{{ [mgmt_cidr, ext_cidr] | map('regex_replace', '\\.\\d+/\\d+$', '.') | list }}"
+    leaked: >-
+      {{ ts_table52.stdout_lines
+         | select('match', '^(' ~ (prefixes | map('regex_escape') | join('|')) ~ ')')
+         | list }}
