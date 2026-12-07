@@ -1,0 +1,27 @@
+---
+# 자동 연결되는 유선·브리지 프로필 점검 (모든 노드)
+# 허용: br-mgmt(브리지), br-mgmt-uplink(물리 NIC 포트). 컴퓨트의 br-mgmt-keep 은 dummy 라 해당 없음.
+# 그 밖의 유선 프로필(설치 때 생긴 netplan-*, NetworkManager 자동 프로필 "유선 연결 N", 롤백용 mgmt)은
+# 자동 연결이 꺼져 있어야 한다. 켜져 있으면 재부팅이나 랜선 연결 때 먼저 올라와
+# 물리 NIC 를 br-mgmt 에서 빼거나, DHCP 기본 경로로 Wi-Fi 업링크를 밀어낼 수 있다.
+
+# 같은 종류(유선·브리지)의 다른 프로필이 autoconnect 로 켜져 있으면 재부팅 때 먼저 올라올 수 있다
+- name: Other wired/bridge profiles | get autoconnect
+  ansible.builtin.command: nmcli -t -f NAME,TYPE,AUTOCONNECT connection show
+  environment:
+    LC_ALL: C
+  register: wired_conns
+  changed_when: false
+
+- name: Other wired/bridge profiles | assert none autoconnect
+  ansible.builtin.assert:
+    that:
+      - others | length == 0
+    success_msg: "자동 연결되는 유선·브리지 프로필 = {{ mgmt_if }}, {{ mgmt_if }}-uplink 뿐"
+    fail_msg: "자동 연결되는 다른 유선·브리지 프로필: {{ others }}"
+  vars:
+    others: >-
+      {{ wired_conns.stdout_lines
+         | select('match', '^[^:]+:(802-3-ethernet|bridge):yes$')
+         | reject('match', '^(' ~ (mgmt_if | regex_escape) ~ '|' ~ (mgmt_if | regex_escape) ~ '-uplink):')
+         | list }}

@@ -17,8 +17,11 @@ OpenStack(kolla-ansible) 멀티노드 배포 전에 필요한 **호스트 네트
 | os-ctl2 | controllers | 노트북 | 10.10.0.12 | 10.20.0.3 | `br-mgmt` (브리지) |
 | os-ctl3 | controllers | 노트북 | 10.10.0.13 | 10.20.0.4 | `br-mgmt` (브리지) |
 | os-cmp1 | computes | PC | 10.10.0.14 | 10.20.0.5 | `br-mgmt` (브리지) |
+| os-cmp2 | computes | PC | 10.10.0.15 | 10.20.0.6 | `br-mgmt` (브리지) |
 
 SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않고 각자 로컬의 `ansible/inventory/hosts.yml`에 둡니다. 저장소에는 템플릿 [`hosts.example.yml`](ansible/inventory/hosts.example.yml)만 있습니다.
+
+os-cmp2는 하드웨어가 달라서 NIC 이름만 [`host_vars/os-cmp2.yml`](ansible/inventory/host_vars/os-cmp2.yml)에서 덮어씁니다. 유선 `eno1`(cmp1은 `enp3s0`), Wi-Fi는 USB 동글 `wlxb0386cf00b2f`(cmp1은 `wlo1`)입니다.
 
 ### 네트워크
 
@@ -36,10 +39,10 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
 ### 핵심 포인트
 
 - **모든 노드는 1Gbps 허브·L2 스위치 하나로 연결됩니다.** 관리망과 외부망이 같은 L2 세그먼트를 공유합니다.
-- **관리망과 외부망은 같은 인터페이스를 씁니다.** 모든 노드에서 유선 NIC(컨트롤러 `enp2s0`, 컴퓨트 `enp3s0`)를 포트로 둔 `br-mgmt` 브리지에 두 대역의 IP가 함께 붙습니다.
+- **관리망과 외부망은 같은 인터페이스를 씁니다.** 모든 노드에서 유선 NIC(컨트롤러 `enp2s0`, 컴퓨트 cmp1 `enp3s0`·cmp2 `eno1`)를 포트로 둔 `br-mgmt` 브리지에 두 대역의 IP가 함께 붙습니다.
 - **컨트롤러의 veth pair.** `veth-host`는 `br-mgmt`에 포트로 꽂히고, 반대쪽 `veth-neutron`은 Neutron이 외부 인터페이스로 가져갑니다. 이 pair는 `veth-neutron.service`(systemd)가 부팅할 때 만들고(br-mgmt가 생길 때까지 최대 30초 대기), NetworkManager는 두 인터페이스를 관리하지 않도록(`unmanaged`) 설정합니다.
 - **NetworkManager 관리 제외.** OVS·Neutron·Nova가 만드는 장치(`br-ex`, `br-int`, `br-tun`, `ovs-system`, `qvo*`, `qvb*`, `qbr*`, `tap*`, `vxlan*`)와 컨트롤러의 veth pair는 `/etc/NetworkManager/conf.d/99-openstack.conf`로 관리 대상에서 뺍니다. 관리 대상이면 NetworkManager가 자동 프로필·DHCP를 시도하거나 링크를 내렸다 올려서 외부망 경로가 끊길 수 있습니다.
-- **컴퓨트의 dummy 포트.** 컴퓨트의 `br-mgmt`에는 `enp3s0`과 함께 항상 켜져 있는 `dummy-mgmt`가 꽂혀 있습니다. 랜선이 빠져도 IP가 브리지에 남아서, 컴퓨트가 자기 IP로 붙는 Cinder iSCSI 볼륨(target `10.10.0.14:3260`)이 끊기지 않습니다.
+- **컴퓨트의 dummy 포트.** 컴퓨트의 `br-mgmt`에는 물리 NIC과 함께 항상 켜져 있는 `dummy-mgmt`가 꽂혀 있습니다. 랜선이 빠져도 IP가 브리지에 남아서, 컴퓨트가 자기 IP로 붙는 Cinder iSCSI 볼륨(target `10.10.0.14:3260`)이 끊기지 않습니다.
 - **외부망은 NAT으로 인터넷에 나갑니다.** 컨트롤러는 IP 포워딩을 켜고, `10.20.0.0/24`에서 나가는 트래픽을 `wlo1`로 MASQUERADE합니다. VIP가 어느 컨트롤러로 넘어가도 NAT이 되도록 3대 모두 같은 규칙을 둡니다. 규칙은 `/etc/iptables/rules.v4`(MASQUERADE 한 줄과 ACCEPT 기본 정책만)에 두고, 부팅 때 `netfilter-persistent`가 복원합니다. Tailscale 규칙은 이 파일에 넣지 않고 tailscaled가 시작하며 직접 만듭니다.
 - **NAT VIP `10.20.0.1`**은 외부망의 기본 게이트웨이입니다. 호스트에 설치한 keepalived(VRID 52, Kolla 내부 VIP의 keepalived 컨테이너와 별개)가 컨트롤러 3대 중 한 대에 VIP를 올리고, VIP를 가진 노드에서만 NAT 경로가 실제로 쓰입니다. 그 노드의 Wi-Fi 업링크로 인터넷에 못 나가거나, IP 포워딩이나 MASQUERADE 규칙이 없으면 다른 컨트롤러가 VIP를 가져갑니다.
 - **컴퓨트 노드에는 qrouter와 br-ex가 없습니다.** VM 트래픽은 VXLAN 터널(관리망)을 타고 컨트롤러의 qrouter로 가서 외부로 나갑니다.
@@ -59,10 +62,12 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
     ├── inventory/
     │   ├── hosts.example.yml       # 인벤토리 템플릿 (controllers / computes 그룹, 호스트별 IP)
     │   ├── hosts.yml               # 실제 인벤토리. 템플릿을 복사해 만듦 (커밋 제외)
+    │   ├── host_vars/
+    │   │   └── os-cmp2.yml         # cmp2 NIC 이름 (mgmt_phys_if: eno1, uplink_if: USB Wi-Fi)
     │   └── group_vars/
     │       ├── all.yml             # 공통: uplink_if, ext_cidr, nat_vip, net_prefix, mgmt_cidr, NM 관리 제외 공통 목록
     │       ├── controllers.yml     # mgmt_if: br-mgmt (포트 enp2s0), 덮개 절전 무시·IP 포워딩 켬, NM 관리 제외에 veth 추가
-    │       └── computes.yml        # mgmt_if: br-mgmt (포트 enp3s0, dummy-mgmt), 덮개·포워딩 관리 안 함
+    │       └── computes.yml        # mgmt_if: br-mgmt (포트 mgmt_phys_if, dummy-mgmt), 기본 NIC enp3s0, 덮개·포워딩 관리 안 함
     ├── vars/
     │   ├── vault.example.yml       # Vault 비밀값 템플릿 (Slack Webhook, healthchecks.io Ping key·API key, keepalived 인증 비밀번호)
     │   └── vault.yml               # 실제 비밀값. 템플릿을 복사해 ansible-vault로 암호화 (커밋 제외)
@@ -94,7 +99,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
         ├── mgmt_bridge/            # 컴퓨트 br-mgmt 프로필 생성, IP를 끊김 없이 옮기고 실패하면 되돌리는 전환 스크립트
         ├── nat/                    # MASQUERADE 규칙, netfilter-persistent enable, rules.v4 관리 파일 (reload·iptables-save 안 함)
         ├── veth_neutron/           # veth-neutron.service 유닛(기존 파일 그대로), enable·start, reattach.yml(restart 후 master·UP 확인)
-        ├── nm_unmanaged/           # 99-openstack.conf (그룹별 목록, 보호 장치가 걸리면 실패), 바뀌면 nmcli general reload conf
+        ├── nm_unmanaged/           # 99-openstack.conf (그룹별 목록, 보호 장치가 걸리면 실패), zz-no-auto-default.conf, 바뀌면 nmcli general reload conf
         ├── keepalived/             # NAT VIP VRRP 설정·게이트웨이 점검(포워딩·MASQUERADE·업링크)·Slack 인수 알림, 프로필의 고정 VIP 제거
         ├── verify_base/tasks/      # base 설정 점검: 호스트명·이름 해석, 절전, ufw, 포워딩 파일, chrony 동기화
         ├── verify_uplink/tasks/    # uplink 점검: Wi-Fi 절전·재시도 값, NM 기본 절전 값, watchdog·핑 타이머와 마지막 실행 결과
@@ -104,8 +109,9 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
             ├── mgmt_addr.yml       # 전체: mgmt_if에 관리망·외부망 IP가 있는지
             ├── tailscale.yml       # 전체: tailscaled, accept-routes·accept-dns·ssh·shields-up 끔, 광고 대역(컨트롤러만 관리망·외부망), 테이블 52에 클러스터 대역 없음
             ├── nm_unmanaged.yml    # 전체: 실제 적용된 unmanaged-devices 값, 목록 장치 unmanaged·보호 장치 관리 중
-            ├── compute_bridge.yml  # 컴퓨트: br-mgmt 포트(enp3s0, dummy-mgmt), 부팅 시 자동 연결 프로필
-            ├── controller_bridge.yml # 컨트롤러: br-mgmt 프로필 값(IP·never-default·STP), br-mgmt-uplink(enp2s0 → br-mgmt), 다른 유선 자동 연결 없음
+            ├── compute_bridge.yml  # 컴퓨트: br-mgmt 포트(mgmt_phys_if, dummy-mgmt), 부팅 시 자동 연결 프로필
+            ├── controller_bridge.yml # 컨트롤러: br-mgmt 프로필 값(IP·never-default·STP), br-mgmt-uplink(enp2s0 → br-mgmt)
+            ├── wired_profiles.yml  # 전체: 자동 연결되는 유선·브리지 프로필은 br-mgmt, br-mgmt-uplink뿐
             ├── veth.yml            # 컨트롤러: veth pair(master br-mgmt, 양쪽 UP), 서비스 active·enabled, NetworkManager, veth-neutron이 OVS br-ex 포트인지
             ├── nat.yml             # 컨트롤러: NAT VIP, IP 포워딩, MASQUERADE(실행·저장), FORWARD 정책, 부팅 복원 서비스, Tailscale 훅·저장 규칙
             └── keepalived.yml      # 컨트롤러: keepalived 실행·VRRP 상태, 고정 VIP 없음, VIP 보유 노드가 정확히 한 대 (컨트롤러 전체를 점검할 때만)
@@ -161,7 +167,7 @@ Wi-Fi가 자주 끊기는 문제를 줄이고, 끊기면 스스로 다시 연결
 
 배경이 된 장애: Wi-Fi가 잠깐 흔들린 뒤(5GHz 비컨 손실, AP 밴드 스티어링) 재접속 중 4-way handshake가 끊기자, NetworkManager가 `need-auth` 상태로 들어가 데스크톱 세션의 인증 창 응답을 기다리며 멈췄습니다. 주말이라 응답할 사람이 없어 약 58시간 끊겼습니다. NM은 이 상태에서 스스로 빠져나오지 않지만, root가 `nmcli connection up`을 실행하면 저장된 비밀번호로 바로 다시 연결됩니다.
 
-모든 노드(os-ctl1~3, os-cmp1)에 아래 세 role을 적용합니다.
+모든 노드(os-ctl1~3, os-cmp1~2)에 아래 세 role을 적용합니다.
 
 | role (태그) | 하는 일 |
 |---|---|
@@ -203,6 +209,7 @@ ansible-playbook playbooks/nm_unmanaged.yml                                  # �
 - `mgmt_if`, 물리 NIC(`mgmt_phys_if`), `dummy-mgmt`, `uplink_if`가 목록에(와일드카드 포함) 걸리면 실패로 멈춥니다. 이 장치가 unmanaged가 되면 관리망이나 업링크가 끊깁니다.
 - 파일이 바뀐 노드만 `nmcli general reload conf`로 설정을 다시 읽습니다. NetworkManager 재시작과 연결 재활성화는 하지 않습니다.
 - 컴퓨트의 예전 파일에 있던 `enp2s0`(쓰지 않는 두 번째 NIC)은 목록에서 뺐습니다. 처음 적용하면 컴퓨트만 changed가 나고, 이후 NetworkManager가 `enp2s0`을 관리합니다.
+- `zz-no-auto-default.conf`(`[main] no-auto-default=*`)로 프로필 없는 유선 장치에 자동 DHCP 프로필("유선 연결 N")을 만들지 않게 합니다. 이 프로필은 랜선을 꽂는 순간 DHCP 기본 경로(metric 100)를 만들어 Wi-Fi 업링크(600)와 Tailscale 경로를 밀어냅니다. 이미 만들어진 자동 프로필은 지우지 않으므로 따로 정리합니다(verify의 `wired_profiles.yml`이 잡음).
 - NetworkManager는 conf.d 파일을 이름순으로 읽고 같은 키는 나중 파일이 이깁니다. 그래서 verify는 파일이 아니라 `NetworkManager --print-config`의 실제 적용 값을 비교합니다.
 
 ### veth pair 서비스 (veth_neutron)
@@ -222,17 +229,19 @@ ansible-playbook playbooks/veth_neutron.yml -e veth_neutron_reattach=true --limi
 
 ### 컴퓨트 관리망 브리지 (mgmt_bridge)
 
-컴퓨트의 IP를 물리 NIC `enp3s0`에서 `br-mgmt` 브리지로 옮깁니다. NetworkManager는 랜선이 빠지면 그 NIC의 IP를 지우는데, 그러면 컴퓨트 안에서 끝나는 iSCSI 볼륨 연결까지 끊기고 120초 뒤 VM에 디스크 I/O 에러가 납니다.
+컴퓨트의 IP를 물리 NIC(`mgmt_phys_if`, cmp1 `enp3s0`·cmp2 `eno1`)에서 `br-mgmt` 브리지로 옮깁니다. NetworkManager는 랜선이 빠지면 그 NIC의 IP를 지우는데, 그러면 컴퓨트 안에서 끝나는 iSCSI 볼륨 연결까지 끊기고 120초 뒤 VM에 디스크 I/O 에러가 납니다.
 
 ```bash
 ansible-playbook playbooks/mgmt_bridge.yml --check                              # 상태 확인 (바꾸지 않음)
 ansible-playbook playbooks/mgmt_bridge.yml -e mgmt_bridge_allow_switch=true     # 전환
 ```
 
+- 전환은 물리 NIC에 이미 IP(`mgmt` 프로필)가 있는 상태를 전제로 합니다. 새 노드(cmp2)는 먼저 `mgmt` 프로필을 손으로 만들어 올린 뒤 전환합니다:
+  `nmcli connection add type ethernet con-name mgmt ifname <NIC> ipv4.method manual ipv4.addresses "<mgmt_ip>/24, <ext_ip>/24" ipv4.never-default yes ipv6.method disabled`
 - `-e mgmt_bridge_allow_switch=true`가 없으면 전환하지 않고 안내만 합니다. 전환 전에 볼륨을 쓰는 VM을 끕니다.
-- 브리지 프로필(`br-mgmt`, `br-mgmt-keep`, `br-mgmt-uplink`)을 꺼진 상태로 만들고, 브리지에 같은 IP를 먼저 올린 뒤 `enp3s0`을 꽂습니다. 그래서 자기 IP가 사라지는 순간이 없습니다.
+- 브리지 프로필(`br-mgmt`, `br-mgmt-keep`, `br-mgmt-uplink`)을 꺼진 상태로 만들고, 브리지에 같은 IP를 먼저 올린 뒤 물리 NIC을 꽂습니다. 그래서 자기 IP가 사라지는 순간이 없습니다.
 - 전환 뒤 컨트롤러로 ping이 안 되면 기존 `mgmt` 프로필로 되돌립니다. `mgmt`는 지우지 않고 부팅 시 자동 연결만 끕니다. 손으로 되돌리는 명령은 플레이북 상단 주석에 있습니다.
-- 컴퓨트의 `/etc/kolla`에 `enp3s0`이라는 이름이 있으면 멈춥니다. kolla-ansible 배포 호스트의 `globals.yml`·인벤토리에서 컴퓨트의 `network_interface`도 `br-mgmt`로 맞춰야 다음 배포가 IP를 찾습니다. (`neutron_external_interface`는 바꾸지 않습니다)
+- 컴퓨트의 `/etc/kolla`에 물리 NIC 이름이 있으면 멈춥니다. kolla-ansible 배포 호스트의 `globals.yml`·인벤토리에서 컴퓨트의 `network_interface`도 `br-mgmt`로 맞춰야 다음 배포가 IP를 찾습니다. (`neutron_external_interface`는 바꾸지 않습니다)
 
 ### 외부망 NAT (nat)
 
