@@ -1,0 +1,62 @@
+---
+# 순서: 복원 패키지 → 부팅 시 복원 서비스 → 실행 중 MASQUERADE → rules.v4 (부팅용 파일)
+# 🚨 netfilter-persistent reload·restart, iptables-save 로 rules.v4 저장은 하지 않는다.
+#    reload 는 테이블을 비우고 파일로 다시 채워서 그 사이 tailscaled 규칙이 사라지고,
+#    iptables-save 는 그 순간의 Tailscale·Neutron 규칙까지 파일에 굳혀 버린다.
+
+- name: nat | gather installed packages
+  ansible.builtin.package_facts:
+    manager: auto
+
+# 새로 설치할 때만 자동 저장을 끈다. 이미 설치된 노드의 debconf 값은 재설치 때만 쓰여서 바꾸지 않는다
+- name: nat | iptables-persistent autosave off before first install
+  ansible.builtin.debconf:
+    name: iptables-persistent
+    question: "{{ item }}"
+    vtype: boolean
+    value: "false"
+  loop:
+    - iptables-persistent/autosave_v4
+    - iptables-persistent/autosave_v6
+  when: "'iptables-persistent' not in ansible_facts.packages"
+
+# ⚠️ 새로 설치하면 ufw 와 충돌해 ufw 가 제거될 수 있다 (base role 은 ufw 가 없으면 건너뜀)
+- name: nat | iptables-persistent installed
+  ansible.builtin.apt:
+    name: iptables-persistent
+    state: present
+  register: nat_pkg
+  when: "'iptables-persistent' not in ansible_facts.packages"
+
+# 부팅 때만 rules.v4 를 읽으면 되므로 enable 만 한다 (start·restart 는 실행 중 규칙을 다시 채운다)
+# ⚠️ check 모드에서 패키지가 아직 없으면 유닛을 찾지 못해 실패하므로 건너뛴다
+- name: nat | netfilter-persistent enabled at boot
+  ansible.builtin.systemd_service:
+    name: netfilter-persistent
+    enabled: true
+  when: not (ansible_check_mode and nat_pkg is changed)
+
+# 이미 있으면 그대로 두고, 없을 때만 POSTROUTING 끝에 붙인다 (-C 로 먼저 확인)
+- name: nat | MASQUERADE {{ nat_source_cidr }} via {{ nat_out_if }} running
+  ansible.builtin.iptables:
+    table: nat
+    chain: POSTROUTING
+    source: "{{ nat_source_cidr }}"
+    out_interface: "{{ nat_out_if }}"
+    jump: MASQUERADE
+    action: append
+    wait: "{{ nat_iptables_wait }}"
+    state: present
+
+# 파일만 바꾸고 실행 중 규칙은 건드리지 않는다 (핸들러 없음). 바뀐 파일은 다음 부팅 때 반영된다.
+# 실행 중 규칙은 이미 위 태스크로 맞춰져 있어 다시 적용할 이유가 없다.
+# 이전 파일(Tailscale 규칙이 섞인 iptables-save 결과)은 backup 으로 남긴다.
+- name: nat | rules.v4 | MASQUERADE and ACCEPT policies only
+  ansible.builtin.template:
+    src: rules.v4.j2
+    dest: "{{ nat_rules_file }}"
+    owner: root
+    group: root
+    mode: "0640"
+    backup: true
+    validate: iptables-restore --test %s

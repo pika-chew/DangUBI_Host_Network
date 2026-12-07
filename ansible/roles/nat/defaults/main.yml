@@ -1,0 +1,13 @@
+---
+# 컨트롤러 외부망 NAT (MASQUERADE) — controllers 전용
+# 외부망(ext_cidr)에서 나가는 트래픽을 업링크(uplink_if)로 MASQUERADE 하고, 부팅 때 rules.v4 로 복원한다.
+# IP 포워딩(net.ipv4.ip_forward)은 base role(sysctl.yml)이 관리한다.
+
+nat_source_cidr: "{{ ext_cidr }}"
+nat_out_if: "{{ uplink_if }}"
+
+# xtables 잠금을 기다리는 시간(초). Neutron·tailscaled 가 iptables 를 쓰는 중이면 잠금이 잡혀 있다
+nat_iptables_wait: 5
+
+# 부팅 때 netfilter-persistent 가 읽는 파일
+nat_rules_file: /etc/iptables/rules.v4

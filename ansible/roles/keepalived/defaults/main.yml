@@ -17,8 +17,9 @@ keepalived_priority: "{{ 150 - (groups['controllers'].index(inventory_hostname) 
 
 # VRRP 광고는 관리망 유니캐스트로 주고받는다 (다른 컨트롤러의 mgmt_ip)
 keepalived_unicast_src: "{{ mgmt_ip }}"
+# difference 는 집합 연산이라 실행마다 순서가 바뀌어 설정 파일이 매번 changed 가 된다 → reject 로 inventory 순서 유지
 keepalived_unicast_peers: >-
-  {{ groups['controllers'] | difference([inventory_hostname])
+  {{ groups['controllers'] | reject('equalto', inventory_hostname)
      | map('extract', hostvars, 'mgmt_ip') | list }}
 
 # VRRP 인증 비밀번호 (PASS 방식은 앞 8자만 쓴다). 값은 vars/vault.yml
@@ -33,6 +34,12 @@ keepalived_check_targets:
 keepalived_check_interval: 5     # 초
 keepalived_check_fall: 3         # 약 15초 끊기면 넘김
 keepalived_check_rise: 2
+
+# 점검 스크립트는 ping 전에 이 노드가 게이트웨이 역할을 할 수 있는지도 본다 (ip_forward=1, MASQUERADE 규칙)
+# 둘 중 하나라도 없으면 FAULT → 이 노드는 VIP 를 받지 않는다. 규칙은 nat role 이 만든다
+keepalived_nat_source_cidr: "{{ ext_cidr }}"
+keepalived_nat_out_if: "{{ uplink_if }}"
+keepalived_check_iptables_wait: 2   # 초. 잠금 대기 2 + ping 2×2 가 vrrp_script timeout(interval+3) 안에 들어가야 한다
 
 # VIP 를 가져갔을 때 Slack 알림. 빈 문자열이면 알리지 않는다
 keepalived_slack_webhook_url: "{{ vault_slack_webhook_url | default('') }}"

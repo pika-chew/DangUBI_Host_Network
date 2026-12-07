@@ -1,0 +1,15 @@
+# Managed by Ansible (roles/nat). 직접 고치거나 iptables-save 로 덮어쓰지 않는다.
+# 부팅 때 netfilter-persistent 가 이 파일로 nat·filter 테이블을 채운다.
+# Tailscale 규칙은 넣지 않는다: tailscaled 가 시작하며 직접 만들고, 노드마다 Tailscale IP 가 달라 템플릿 하나로 관리할 수 없다.
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+-A POSTROUTING -s {{ nat_source_cidr }} -o {{ nat_out_if }} -j MASQUERADE
+COMMIT
+*filter
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT

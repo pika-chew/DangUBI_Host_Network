@@ -1,6 +1,26 @@
 #!/usr/bin/env bash
 # Managed by Ansible (roles/keepalived).
-# keepalived vrrp_script: 업링크로 인터넷에 나갈 수 있으면 0, 아니면 1
+# keepalived vrrp_script: 이 노드가 외부망 게이트웨이 역할을 할 수 있으면 0, 아니면 1
+# ping 만 보면 포워딩·MASQUERADE 가 없는 노드도 정상으로 보이고, 그 노드가 VIP 를 받으면 VM 인터넷이 끊긴다.
+
+# 1) IP 포워딩
+[[ $(< /proc/sys/net/ipv4/ip_forward) == 1 ]] || { logger -t nat-vip "check: ip_forward=0"; exit 1; }
+
+# 2) MASQUERADE 규칙 (-w: Neutron·tailscaled 가 잡은 xtables 잠금을 잠깐 기다림)
+iptables -w {{ keepalived_check_iptables_wait }} -t nat -C POSTROUTING \
+  -s {{ keepalived_nat_source_cidr | quote }} -o {{ keepalived_nat_out_if | quote }} -j MASQUERADE 2>/dev/null
+rc=$?
+# rc 1 = 규칙 없음 → 실패. rc 4 = 잠금을 끝내 못 얻음 → 이번 회차는 판단을 미루고 ping 으로 넘어간다
+# (그 순간의 잠금 때문에 VIP 가 넘어가면 안 된다)
+if (( rc == 1 )); then
+  logger -t nat-vip "check: MASQUERADE missing"
+  exit 1
+elif (( rc != 0 && rc != 4 )); then
+  logger -t nat-vip "check: iptables rc=$rc"
+  exit 1
+fi
+
+# 3) 업링크로 인터넷에 나갈 수 있는지
 for t in {{ keepalived_check_targets | map('quote') | join(' ') }}; do
   ping -n -q -I {{ keepalived_check_if | quote }} -c 1 -W 2 "$t" >/dev/null 2>&1 && exit 0
 done

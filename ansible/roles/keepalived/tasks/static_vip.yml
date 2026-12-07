@@ -8,11 +8,13 @@
   ansible.builtin.command: nmcli -g GENERAL.CON-UUID device show {{ keepalived_if }}
   register: keepalived_if_uuid
   changed_when: false
+  check_mode: false         # 조회만 함
 
 - name: static VIP | get profile addresses
   ansible.builtin.command: nmcli -g ipv4.addresses connection show uuid {{ keepalived_if_uuid.stdout }}
   register: keepalived_if_addrs
   changed_when: false
+  check_mode: false
   when: keepalived_if_uuid.stdout | length > 0
 
 - name: static VIP | remove when present
