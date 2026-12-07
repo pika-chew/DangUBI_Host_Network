@@ -1,0 +1,15 @@
+# NetworkManager 관리 제외 장치 (99-openstack.conf) — 모든 노드
+# 미리보기: ansible-playbook playbooks/nm_unmanaged.yml --check --diff --limit os-ctl2
+#           (컨트롤러는 changed=0 이어야 정상)
+# 적용:     ansible-playbook playbooks/nm_unmanaged.yml
+#
+# 파일이 바뀐 노드만 nmcli general reload conf 로 설정을 다시 읽는다.
+# 🚨 NetworkManager restart, 연결 재활성화는 하지 않는다.
+
+- name: NetworkManager unmanaged devices
+  hosts: all
+  gather_facts: false
+  serial: 1
+  order: inventory
+  roles:
+    - nm_unmanaged

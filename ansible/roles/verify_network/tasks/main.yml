@@ -8,6 +8,9 @@
 - name: Management interface addresses
   ansible.builtin.include_tasks: mgmt_addr.yml
 
+- name: NetworkManager unmanaged devices
+  ansible.builtin.include_tasks: nm_unmanaged.yml
+
 - name: Management bridge ports (computes only)
   ansible.builtin.include_tasks: compute_bridge.yml
   when: "'computes' in group_names"

@@ -20,6 +20,11 @@
       [connection]
       wifi.powersave = {{ wifi_powersave }}
 
+- name: wifi | remove legacy powersave drop-in (lost to default-wifi-powersave-on.conf by name order)
+  ansible.builtin.file:
+    path: "{{ wifi_nm_conf_legacy_path }}"
+    state: absent
+
 # 프로필은 이름 대신 UUID 로 가리킨다. nmcli -g 는 이름의 ':' '\' 를 이스케이프해서 그대로 넘기면 못 찾는다
 - name: wifi | get active connection UUID on uplink
   ansible.builtin.command:

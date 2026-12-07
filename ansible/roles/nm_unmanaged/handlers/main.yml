@@ -1,0 +1,7 @@
+---
+# 설정 파일만 다시 읽는다. 활성 연결은 내리지 않고, unmanaged 목록 변경은 바로 반영된다
+# (restart 는 관리 중인 연결을 모두 내렸다 올려서 Wi-Fi·br-mgmt 가 끊긴다)
+- name: Reload NetworkManager config
+  ansible.builtin.command: nmcli general reload conf
+  changed_when: true
+  when: not ansible_check_mode

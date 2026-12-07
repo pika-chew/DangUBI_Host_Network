@@ -7,3 +7,6 @@ mgmt_keep_if: dummy-mgmt   # 랜선이 빠져도 br-mgmt 링크를 UP 으로 유
 # base role
 base_lid_switch_ignore: false  # PC라 덮개 없음
 base_ip_forward: false         # 포워딩 불필요. 지금 켜져 있어도 끄지 않음(관리 대상 아님)
+
+# nm_unmanaged role: 공통 목록만 (veth 없음)
+nm_unmanaged_extra: []
