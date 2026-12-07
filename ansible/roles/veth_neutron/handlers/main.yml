@@ -1,0 +1,8 @@
+---
+# 유닛 파일이 바뀌었을 때만. 바뀐 ExecStart 를 지금 상태에 한 번 적용한다 (멱등, veth 를 지우지 않음)
+- name: Restart veth-neutron
+  ansible.builtin.systemd_service:
+    name: veth-neutron.service
+    state: restarted
+    daemon_reload: true
+  when: not ansible_check_mode

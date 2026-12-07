@@ -22,11 +22,50 @@
   changed_when: false
   failed_when: false       # inactive면 rc≠0
 
-- name: veth-neutron service | assert active
+# active 만 보면 재부팅 뒤 안 올라오는 경우(disabled)를 못 잡는다
+- name: veth-neutron service | get enabled state
+  ansible.builtin.command: systemctl is-enabled veth-neutron.service
+  register: veth_svc_enabled
+  changed_when: false
+  failed_when: false       # disabled면 rc≠0
+
+- name: veth-neutron service | assert active and enabled
   ansible.builtin.assert:
     that:
       - veth_svc.stdout == 'active'
-    fail_msg: "veth-neutron.service = {{ veth_svc.stdout }}"
+      - veth_svc_enabled.stdout == 'enabled'
+    fail_msg: "veth-neutron.service = {{ veth_svc.stdout }} / {{ veth_svc_enabled.stdout }}"
+
+# 한쪽만 내려가도 br-mgmt ↔ br-ex 경로가 끊긴다
+- name: veth links | get veth-neutron
+  ansible.builtin.command: ip -o link show veth-neutron
+  register: veth_peer
+  changed_when: false
+  failed_when: false
+
+- name: veth links | assert both up
+  ansible.builtin.assert:
+    that:
+      - veth.rc == 0
+      - veth_peer.rc == 0
+      - veth.stdout is search('[<,]UP[,>].*state UP')
+      - veth_peer.stdout is search('[<,]UP[,>].*state UP')
+    success_msg: "veth-host, veth-neutron UP"
+    fail_msg: "veth-host: {{ veth.stdout | default(veth.stderr) }} / veth-neutron: {{ veth_peer.stdout | default(veth_peer.stderr) }}"
+
+# veth-neutron 이 OVS br-ex 포트가 아니면 floating IP·외부망 통신이 안 된다
+- name: OVS br-ex port | get bridge of veth-neutron
+  ansible.builtin.command: docker exec openvswitch_vswitchd ovs-vsctl port-to-br veth-neutron
+  register: veth_ovs
+  changed_when: false
+  failed_when: false       # 컨테이너가 없거나 포트가 없으면 rc≠0
+
+- name: OVS br-ex port | assert veth-neutron in br-ex
+  ansible.builtin.assert:
+    that:
+      - veth_ovs.stdout == 'br-ex'
+    success_msg: "veth-neutron → br-ex (OVS)"
+    fail_msg: "veth-neutron OVS 브리지 = '{{ veth_ovs.stdout }}' {{ veth_ovs.stderr }}"
 
 - name: NetworkManager devices | get state
   ansible.builtin.command: nmcli -t -f DEVICE,STATE device

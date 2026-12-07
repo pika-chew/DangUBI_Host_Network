@@ -37,7 +37,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
 
 - **모든 노드는 1Gbps 허브·L2 스위치 하나로 연결됩니다.** 관리망과 외부망이 같은 L2 세그먼트를 공유합니다.
 - **관리망과 외부망은 같은 인터페이스를 씁니다.** 모든 노드에서 유선 NIC(컨트롤러 `enp2s0`, 컴퓨트 `enp3s0`)를 포트로 둔 `br-mgmt` 브리지에 두 대역의 IP가 함께 붙습니다.
-- **컨트롤러의 veth pair.** `veth-host`는 `br-mgmt`에 포트로 꽂히고, 반대쪽 `veth-neutron`은 Neutron이 외부 인터페이스로 가져갑니다. 이 pair는 `veth-neutron.service`(systemd)가 부팅할 때 만들고, NetworkManager는 두 인터페이스를 관리하지 않도록(`unmanaged`) 설정합니다.
+- **컨트롤러의 veth pair.** `veth-host`는 `br-mgmt`에 포트로 꽂히고, 반대쪽 `veth-neutron`은 Neutron이 외부 인터페이스로 가져갑니다. 이 pair는 `veth-neutron.service`(systemd)가 부팅할 때 만들고(br-mgmt가 생길 때까지 최대 30초 대기), NetworkManager는 두 인터페이스를 관리하지 않도록(`unmanaged`) 설정합니다.
 - **NetworkManager 관리 제외.** OVS·Neutron·Nova가 만드는 장치(`br-ex`, `br-int`, `br-tun`, `ovs-system`, `qvo*`, `qvb*`, `qbr*`, `tap*`, `vxlan*`)와 컨트롤러의 veth pair는 `/etc/NetworkManager/conf.d/99-openstack.conf`로 관리 대상에서 뺍니다. 관리 대상이면 NetworkManager가 자동 프로필·DHCP를 시도하거나 링크를 내렸다 올려서 외부망 경로가 끊길 수 있습니다.
 - **컴퓨트의 dummy 포트.** 컴퓨트의 `br-mgmt`에는 `enp3s0`과 함께 항상 켜져 있는 `dummy-mgmt`가 꽂혀 있습니다. 랜선이 빠져도 IP가 브리지에 남아서, 컴퓨트가 자기 IP로 붙는 Cinder iSCSI 볼륨(target `10.10.0.14:3260`)이 끊기지 않습니다.
 - **외부망은 NAT으로 인터넷에 나갑니다.** 컨트롤러는 IP 포워딩을 켜고, `10.20.0.0/24`에서 나가는 트래픽을 `wlo1`로 MASQUERADE합니다. VIP가 어느 컨트롤러로 넘어가도 NAT이 되도록 3대 모두 같은 규칙을 둡니다. 규칙은 `/etc/iptables/rules.v4`(MASQUERADE 한 줄과 ACCEPT 기본 정책만)에 두고, 부팅 때 `netfilter-persistent`가 복원합니다. Tailscale 규칙은 이 파일에 넣지 않고 tailscaled가 시작하며 직접 만듭니다.
@@ -73,6 +73,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
     │   ├── nat.yml                 # 컨트롤러 외부망 MASQUERADE와 부팅 시 복원 (nat role, 한 대씩)
     │   ├── keepalived.yml          # 컨트롤러 NAT VIP를 keepalived로 관리 (한 대씩, inventory 순서)
     │   ├── nm_unmanaged.yml        # NetworkManager 관리 제외 장치 (99-openstack.conf, 모든 노드, 한 대씩)
+    │   ├── veth_neutron.yml        # 컨트롤러 veth-neutron.service (한 대씩), -e veth_neutron_reattach=true 면 다시 붙이기만
     │   └── verify.yml              # 네트워크·기본 설정·업링크 감시 상태 점검 (읽기 전용)
     └── roles/
         ├── base/                   # 호스트 기본 설정 (현재 수동 구성 상태를 코드로 표현)
@@ -92,6 +93,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
         ├── healthchecks/           # 노드별 1분 healthchecks.io 핑, API로 check Period·Grace 설정
         ├── mgmt_bridge/            # 컴퓨트 br-mgmt 프로필 생성, IP를 끊김 없이 옮기고 실패하면 되돌리는 전환 스크립트
         ├── nat/                    # MASQUERADE 규칙, netfilter-persistent enable, rules.v4 관리 파일 (reload·iptables-save 안 함)
+        ├── veth_neutron/           # veth-neutron.service 유닛(기존 파일 그대로), enable·start, reattach.yml(restart 후 master·UP 확인)
         ├── nm_unmanaged/           # 99-openstack.conf (그룹별 목록, 보호 장치가 걸리면 실패), 바뀌면 nmcli general reload conf
         ├── keepalived/             # NAT VIP VRRP 설정·게이트웨이 점검(포워딩·MASQUERADE·업링크)·Slack 인수 알림, 프로필의 고정 VIP 제거
         ├── verify_base/tasks/      # base 설정 점검: 호스트명·이름 해석, 절전, ufw, 포워딩 파일, chrony 동기화
@@ -102,7 +104,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
             ├── mgmt_addr.yml       # 전체: mgmt_if에 관리망·외부망 IP가 있는지
             ├── nm_unmanaged.yml    # 전체: 실제 적용된 unmanaged-devices 값, 목록 장치 unmanaged·보호 장치 관리 중
             ├── compute_bridge.yml  # 컴퓨트: br-mgmt 포트(enp3s0, dummy-mgmt), 부팅 시 자동 연결 프로필
-            ├── veth.yml            # 컨트롤러: veth pair, systemd 서비스, NetworkManager
+            ├── veth.yml            # 컨트롤러: veth pair(master br-mgmt, 양쪽 UP), 서비스 active·enabled, NetworkManager, veth-neutron이 OVS br-ex 포트인지
             ├── nat.yml             # 컨트롤러: NAT VIP, IP 포워딩, MASQUERADE(실행·저장), FORWARD 정책, 부팅 복원 서비스, Tailscale 훅·저장 규칙
             └── keepalived.yml      # 컨트롤러: keepalived 실행·VRRP 상태, 고정 VIP 없음, VIP 보유 노드가 정확히 한 대 (컨트롤러 전체를 점검할 때만)
 ```
@@ -200,6 +202,21 @@ ansible-playbook playbooks/nm_unmanaged.yml                                  # �
 - 파일이 바뀐 노드만 `nmcli general reload conf`로 설정을 다시 읽습니다. NetworkManager 재시작과 연결 재활성화는 하지 않습니다.
 - 컴퓨트의 예전 파일에 있던 `enp2s0`(쓰지 않는 두 번째 NIC)은 목록에서 뺐습니다. 처음 적용하면 컴퓨트만 changed가 나고, 이후 NetworkManager가 `enp2s0`을 관리합니다.
 - NetworkManager는 conf.d 파일을 이름순으로 읽고 같은 키는 나중 파일이 이깁니다. 그래서 verify는 파일이 아니라 `NetworkManager --print-config`의 실제 적용 값을 비교합니다.
+
+### veth pair 서비스 (veth_neutron)
+
+컨트롤러의 `veth-neutron.service`를 코드로 관리합니다. 유닛 파일은 손으로 만든 기존 파일과 글자까지 같아서 `changed=0`이 정상입니다.
+
+```bash
+ansible-playbook playbooks/veth_neutron.yml --check --diff --limit os-ctl2         # 미리보기 (changed=0)
+ansible-playbook playbooks/veth_neutron.yml                                        # 적용 (serial 1)
+ansible-playbook playbooks/veth_neutron.yml -e veth_neutron_reattach=true --limit os-ctl2   # veth 다시 붙이기만
+```
+
+- 유닛은 `Type=oneshot`, `RemainAfterExit=yes`이고 `ExecStop`이 없습니다. 그래서 stop·restart해도 veth를 지우지 않습니다. `ExecStart`는 br-mgmt 대기 → pair가 없을 때만 생성 → `veth-host`를 br-mgmt에 꽂기 → 양쪽 링크 올리기 순서이고, 모두 멱등입니다. restart는 이미 맞는 상태에서는 아무것도 바꾸지 않습니다.
+- 유닛 파일이 바뀐 노드만 `daemon-reload` 후 restart합니다.
+- br-mgmt를 다시 활성화하면 브리지가 새로 만들어지면서 `veth-host`가 포트에서 빠질 수 있습니다. 이때는 `reattach.yml`(restart 후 master br-mgmt·양쪽 UP을 assert)을 씁니다. br-mgmt 프로필 작업에서 `include_role: name=veth_neutron tasks_from=reattach.yml`로 부릅니다.
+- `veth-neutron`의 OVS `br-ex` 연결은 Kolla OVS가 맡습니다. verify가 `docker exec openvswitch_vswitchd ovs-vsctl port-to-br veth-neutron`으로 확인합니다.
 
 ### 컴퓨트 관리망 브리지 (mgmt_bridge)
 

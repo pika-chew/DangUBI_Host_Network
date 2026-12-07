@@ -1,0 +1,23 @@
+---
+# restart 가 안전한 이유: ExecStop 이 없어 stop 해도 veth 를 지우지 않고, ExecStart 는 모두 멱등이다
+# (pair 는 없을 때만 만들고, master·up 은 이미 그 상태면 바뀌는 것이 없다).
+
+- name: veth_neutron | unit file
+  ansible.builtin.copy:
+    src: veth-neutron.service
+    dest: "{{ veth_neutron_unit_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: veth_neutron_unit
+  notify: Restart veth-neutron
+
+# 이미 active 면 아무 일도 하지 않는다. 새 노드라면 여기서 pair 를 만든다
+# ⚠️ check 모드에서 유닛 파일이 아직 없으면 유닛을 찾지 못해 실패하므로 건너뛴다
+- name: veth_neutron | service enabled and started
+  ansible.builtin.systemd_service:
+    name: veth-neutron.service
+    enabled: true
+    state: started
+    daemon_reload: "{{ veth_neutron_unit is changed }}"
+  when: not (ansible_check_mode and veth_neutron_unit is changed)

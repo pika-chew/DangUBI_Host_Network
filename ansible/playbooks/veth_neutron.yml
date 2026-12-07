@@ -1,0 +1,26 @@
+# veth-neutron.service (br-mgmt ↔ Neutron br-ex veth pair) — controllers
+# 미리보기: ansible-playbook playbooks/veth_neutron.yml --check --diff --limit os-ctl2   (changed=0 이어야 정상)
+# 적용:     ansible-playbook playbooks/veth_neutron.yml
+# veth 다시 붙이기만 (br-mgmt 재활성화 뒤 등):
+#           ansible-playbook playbooks/veth_neutron.yml -e veth_neutron_reattach=true --limit os-ctl2
+#
+# 유닛 파일이 바뀐 노드만 서비스를 restart 한다. ExecStop 이 없어 restart 해도 veth 를 지우지 않는다.
+
+- name: veth-neutron service
+  hosts: controllers
+  gather_facts: false
+  serial: 1
+  order: inventory
+  vars:
+    veth_neutron_reattach: false
+  tasks:
+    - name: Unit file and service
+      ansible.builtin.include_role:
+        name: veth_neutron
+      when: not veth_neutron_reattach | bool
+
+    - name: Reattach veth to br-mgmt
+      ansible.builtin.include_role:
+        name: veth_neutron
+        tasks_from: reattach.yml
+      when: veth_neutron_reattach | bool

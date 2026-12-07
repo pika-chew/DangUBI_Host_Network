@@ -1,0 +1,35 @@
+---
+# veth 다시 붙이기: br-mgmt 를 다시 활성화해 브리지가 새로 만들어지면 veth-host 가 포트에서 빠질 수 있다.
+# 6단계(br-mgmt 프로필)에서 재활성화 직후 이렇게 부른다:
+#   - ansible.builtin.include_role:
+#       name: veth_neutron
+#       tasks_from: reattach.yml
+# restart 는 유닛의 ExecStart(br-mgmt 대기 → 없으면 pair 생성 → master → up)를 다시 실행할 뿐, veth 를 지우지 않는다.
+
+- name: veth_neutron | restart service (reattach to {{ veth_neutron_bridge }})
+  ansible.builtin.systemd_service:
+    name: veth-neutron.service
+    state: restarted
+    daemon_reload: true
+
+- name: veth_neutron | get links
+  ansible.builtin.command: ip -o link show {{ item }}
+  loop:
+    - "{{ veth_neutron_host_if }}"
+    - "{{ veth_neutron_peer_if }}"
+  register: veth_neutron_links
+  changed_when: false
+  failed_when: false
+  check_mode: false         # 조회만 함. check 모드에서는 restart 가 실행되지 않으므로 지금 상태를 판정한다
+
+- name: veth_neutron | assert attached and up
+  ansible.builtin.assert:
+    that:
+      - veth_neutron_links.results | map(attribute='rc') | select('ne', 0) | list | length == 0
+      - ('master ' ~ veth_neutron_bridge ~ ' ') in veth_neutron_links.results[0].stdout
+      - veth_neutron_links.results | map(attribute='stdout') | select('search', '[<,]UP[,>].*state UP') | list | length == 2
+    fail_msg: >-
+      veth 상태가 기대와 다릅니다 (master {{ veth_neutron_bridge }}, 양쪽 UP):
+      {{ veth_neutron_links.results | map(attribute='stdout') | list }}
+      (로그: journalctl -u veth-neutron)
+    quiet: true
