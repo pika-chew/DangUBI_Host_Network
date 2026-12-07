@@ -29,3 +29,8 @@ all:
           ansible_user: <ssh-user>
           mgmt_ip: 10.10.0.14
           ext_ip: 10.20.0.5
+        os-cmp2:
+          ansible_host: <tailscale-ip>
+          ansible_user: <ssh-user>
+          mgmt_ip: 10.10.0.15
+          ext_ip: 10.20.0.6

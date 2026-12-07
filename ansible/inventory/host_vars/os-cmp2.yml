@@ -1,0 +1,5 @@
+---
+# os-cmp2 전용 변수. 다른 값은 group_vars/computes.yml (cmp1 과 같음)
+# 하드웨어가 cmp1 과 달라서 NIC 이름만 덮어쓴다.
+mgmt_phys_if: eno1                 # br-mgmt 에 포트로 꽂는 유선 NIC (cmp1: enp3s0)
+uplink_if: wlxb0386cf00b2f         # USB Wi-Fi 동글 (cmp1: wlo1)
