@@ -20,6 +20,7 @@
   register: veth_neutron_links
   changed_when: false
   failed_when: false
+  check_mode: false         # 조회만 함. check 모드에서는 restart 가 실행되지 않으므로 지금 상태를 판정한다
 
 - name: veth_neutron | assert attached and up
   ansible.builtin.assert:
