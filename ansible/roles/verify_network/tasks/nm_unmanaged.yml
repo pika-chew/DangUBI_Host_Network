@@ -51,3 +51,23 @@
     nm_unmanaged_bad_protected: >-
       {{ nm_unmanaged_protected_names | map('regex_replace', '$', ':unmanaged')
          | select('in', nm_unmanaged_dev.stdout_lines) | list }}
+
+# 자동 유선 프로필이 생기면 랜선을 꽂는 순간 DHCP 기본 경로가 Wi-Fi 업링크를 밀어낸다
+- name: NM no-auto-default | get effective config
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    NetworkManager --print-config
+    | sed -n '/^\[main\]/,/^\[/p'
+    | sed -n 's/^no-auto-default=//p'
+  args:
+    executable: /bin/bash
+  register: nm_no_auto_default
+  changed_when: false
+  failed_when: false
+
+- name: NM no-auto-default | assert all devices
+  ansible.builtin.assert:
+    that:
+      - nm_no_auto_default.stdout | trim is match('^\*[;,]?$')   # NM 이 목록 끝에 ; 를 붙여 출력할 수 있음
+    success_msg: "no-auto-default=* (자동 유선 프로필 만들지 않음)"
+    fail_msg: "no-auto-default = '{{ nm_no_auto_default.stdout }}' (nm_unmanaged 플레이북 적용 전이거나 다른 파일이 덮음)"

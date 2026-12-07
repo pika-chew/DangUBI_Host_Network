@@ -26,3 +26,16 @@
     group: root
     mode: "0644"
   notify: Reload NetworkManager config
+
+- name: nm_unmanaged | no automatic wired profiles (no-auto-default)
+  ansible.builtin.copy:
+    dest: "{{ nm_no_auto_default_conf_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (roles/nm_unmanaged)
+      # 프로필 없는 유선 장치에 자동 DHCP 프로필("유선 연결 N")을 만들지 않는다.
+      [main]
+      no-auto-default=*
+  notify: Reload NetworkManager config
