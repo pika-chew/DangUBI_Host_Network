@@ -1,0 +1,16 @@
+[Unit]
+Description=veth pair between br-mgmt and Neutron br-ex
+After=NetworkManager-wait-online.service
+Wants=NetworkManager-wait-online.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for i in $(seq 1 30); do ip link show br-mgmt >/dev/null 2>&1 && break; sleep 1; done'
+ExecStart=/bin/sh -c 'ip link show veth-host >/dev/null 2>&1 || ip link add veth-host type veth peer name veth-neutron'
+ExecStart=/usr/sbin/ip link set veth-host master br-mgmt
+ExecStart=/usr/sbin/ip link set veth-host up
+ExecStart=/usr/sbin/ip link set veth-neutron up
+
+[Install]
+WantedBy=multi-user.target
