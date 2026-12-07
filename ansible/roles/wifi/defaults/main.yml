@@ -7,7 +7,11 @@ wifi_if: "{{ uplink_if }}"
 
 # NetworkManager 전역 기본값 drop-in. 프로필에 값이 없을 때(새로 만든 프로필 등) 쓰인다.
 # NetworkManager 를 reload/restart 하지 않으므로 재부팅 뒤부터 적용된다.
-wifi_nm_conf_path: /etc/NetworkManager/conf.d/99-wifi-powersave-off.conf
+# conf.d 는 이름순으로 읽고 같은 키는 나중 파일이 이긴다. Ubuntu 패키지의 default-wifi-powersave-on.conf
+# (wifi.powersave = 3, 켬)보다 뒤에 오도록 zz- 로 시작한다 (99- 는 숫자라 d 보다 앞이어서 졌다)
+wifi_nm_conf_path: /etc/NetworkManager/conf.d/zz-wifi-powersave-off.conf
+# 예전 이름. 남아 있으면 같은 값을 두 번 두게 되므로 지운다
+wifi_nm_conf_legacy_path: /etc/NetworkManager/conf.d/99-wifi-powersave-off.conf
 
 # 현재 연결된 프로필에 직접 넣는 값
 # 802-11-wireless.powersave: 2 = disable (절전 끔. 절전이 켜지면 AP 비콘을 놓쳐 끊김·지연이 생김)
