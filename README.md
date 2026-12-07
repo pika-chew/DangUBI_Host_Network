@@ -104,6 +104,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
             ├── mgmt_addr.yml       # 전체: mgmt_if에 관리망·외부망 IP가 있는지
             ├── nm_unmanaged.yml    # 전체: 실제 적용된 unmanaged-devices 값, 목록 장치 unmanaged·보호 장치 관리 중
             ├── compute_bridge.yml  # 컴퓨트: br-mgmt 포트(enp3s0, dummy-mgmt), 부팅 시 자동 연결 프로필
+            ├── controller_bridge.yml # 컨트롤러: br-mgmt 프로필 값(IP·never-default·STP), br-mgmt-uplink(enp2s0 → br-mgmt), 다른 유선 자동 연결 없음
             ├── veth.yml            # 컨트롤러: veth pair(master br-mgmt, 양쪽 UP), 서비스 active·enabled, NetworkManager, veth-neutron이 OVS br-ex 포트인지
             ├── nat.yml             # 컨트롤러: NAT VIP, IP 포워딩, MASQUERADE(실행·저장), FORWARD 정책, 부팅 복원 서비스, Tailscale 훅·저장 규칙
             └── keepalived.yml      # 컨트롤러: keepalived 실행·VRRP 상태, 고정 VIP 없음, VIP 보유 노드가 정확히 한 대 (컨트롤러 전체를 점검할 때만)
@@ -291,5 +292,7 @@ ansible-playbook playbooks/verify.yml --list-hosts            # 대상 호스트
 - 실패한 호스트는 그 지점에서 점검이 멈춥니다. 원인을 고친 뒤 다시 실행합니다.
 
 `verify.yml`은 vault 비밀번호가 필요 없습니다. uplink를 아직 적용하지 않은 노드는 `verify_uplink` 항목에서, keepalived를 아직 적용하지 않은 컨트롤러는 `verify_network`의 keepalived 항목에서, nat를 아직 적용하지 않은 컨트롤러는 rules.v4의 Tailscale 규칙 항목에서 실패합니다.
+
+컨트롤러의 `br-mgmt`·`br-mgmt-uplink` NetworkManager 프로필은 코드로 관리하지 않고 점검만 합니다. 프로필을 다시 활성화하면 관리망·외부망 IP, VIP, veth 포트가 한꺼번에 흔들리기 때문입니다. 점검에 실패하면 `nmcli connection modify`로 저장값만 고치고, 실제 반영은 다음 재부팅 때 확인합니다.
 
 `verify.yml`은 조회만 하고 시스템을 바꾸지 않으므로 언제 실행해도 안전합니다. 네트워크 설정을 바꾼 직후, 노드를 재부팅한 뒤, kolla-ansible 배포 전에 실행하는 것을 권장합니다.

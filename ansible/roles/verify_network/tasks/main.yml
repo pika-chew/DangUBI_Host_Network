@@ -15,6 +15,10 @@
   ansible.builtin.include_tasks: compute_bridge.yml
   when: "'computes' in group_names"
 
+- name: Management bridge profiles (controllers only)
+  ansible.builtin.include_tasks: controller_bridge.yml
+  when: "'controllers' in group_names"
+
 - name: veth pair (controllers only)
   ansible.builtin.include_tasks: veth.yml
   when: "'controllers' in group_names"

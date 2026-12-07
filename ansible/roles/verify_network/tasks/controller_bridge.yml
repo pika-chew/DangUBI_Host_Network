@@ -1,0 +1,101 @@
+---
+# 컨트롤러 br-mgmt NetworkManager 프로필 점검 (읽기 전용)
+# 프로필은 코드로 관리하지 않는다(재활성화가 위험해서). 손으로 바뀌었거나 재부팅 때 다르게 올라올 상태를 잡는다.
+# autoconnect-slaves 는 보지 않는다: 포트 프로필 자체가 autoconnect yes 라 부팅 동작에 차이가 없다.
+
+- name: "{{ mgmt_if }} profile | get"
+  ansible.builtin.command: >-
+    nmcli -t -f connection.uuid,connection.interface-name,connection.autoconnect,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.routes,ipv4.never-default,ipv6.method,bridge.stp
+    connection show {{ mgmt_if }}
+  environment:
+    LC_ALL: C
+  register: ctl_br_profile
+  changed_when: false
+  failed_when: false       # 프로필이 없으면 rc≠0 → assert 가 판단
+
+- name: "{{ mgmt_if }} profile | assert values"
+  ansible.builtin.assert:
+    that:
+      - ctl_br_profile.rc == 0
+      - p['connection.interface-name'] == mgmt_if
+      - p['connection.autoconnect'] == 'yes'
+      - p['ipv4.method'] == 'manual'
+      - (p['ipv4.addresses'] | split(', ') | sort) == ([mgmt_ip ~ '/' ~ net_prefix, ext_ip ~ '/' ~ net_prefix] | sort)
+      - p['ipv4.gateway'] in ['', '--']
+      - p['ipv4.routes'] in ['', '--']
+      - p['ipv4.never-default'] == 'yes'
+      - p['ipv6.method'] == 'disabled'
+      - p['bridge.stp'] == 'no'
+    success_msg: "{{ mgmt_if }} 프로필: {{ p['ipv4.addresses'] }}, autoconnect, never-default, STP off"
+    fail_msg: "{{ mgmt_if }} 프로필 값: {{ p if ctl_br_profile.rc == 0 else ctl_br_profile.stderr }}"
+  vars:
+    # "key:value" 줄을 dict 로 (값 안의 ':' 는 첫 번째만 나눔)
+    p: >-
+      {{ dict(ctl_br_profile.stdout_lines | map('regex_replace', '^([^:]+):(.*)$', '\1=>\2')
+              | map('split', '=>') | list) if ctl_br_profile.rc == 0 else {} }}
+
+- name: "{{ mgmt_if }}-uplink profile | get"
+  ansible.builtin.command: >-
+    nmcli -t -f connection.interface-name,connection.autoconnect,connection.master,connection.slave-type
+    connection show {{ mgmt_if }}-uplink
+  environment:
+    LC_ALL: C
+  register: ctl_br_uplink
+  changed_when: false
+  failed_when: false
+
+# interface-name 이 비어 있으면 아무 유선 장치에나 붙을 수 있다 (재부팅 때 엉뚱한 NIC 를 br-mgmt 에 꽂음)
+# master 는 프로필에 이름이나 UUID 로 저장될 수 있어 둘 다 받는다
+- name: "{{ mgmt_if }}-uplink profile | assert port of {{ mgmt_if }} on {{ mgmt_phys_if }}"
+  ansible.builtin.assert:
+    that:
+      - ctl_br_uplink.rc == 0
+      - u['connection.interface-name'] == mgmt_phys_if
+      - u['connection.autoconnect'] == 'yes'
+      - u['connection.master'] in [mgmt_if, br_uuid]
+      - u['connection.slave-type'] == 'bridge'
+    success_msg: "{{ mgmt_if }}-uplink: {{ mgmt_phys_if }} → {{ mgmt_if }}, autoconnect"
+    fail_msg: "{{ mgmt_if }}-uplink 프로필 값: {{ u if ctl_br_uplink.rc == 0 else ctl_br_uplink.stderr }}"
+  vars:
+    u: >-
+      {{ dict(ctl_br_uplink.stdout_lines | map('regex_replace', '^([^:]+):(.*)$', '\1=>\2')
+              | map('split', '=>') | list) if ctl_br_uplink.rc == 0 else {} }}
+    br_uuid: "{{ ctl_br_profile.stdout_lines | select('match', '^connection.uuid:') | map('regex_replace', '^connection.uuid:', '') | first | default('') }}"
+
+# 같은 종류(유선·브리지)의 다른 프로필이 autoconnect 로 켜져 있으면 재부팅 때 먼저 올라올 수 있다
+- name: Other wired/bridge profiles | get autoconnect
+  ansible.builtin.command: nmcli -t -f NAME,TYPE,AUTOCONNECT connection show
+  environment:
+    LC_ALL: C
+  register: ctl_br_conns
+  changed_when: false
+
+- name: Other wired/bridge profiles | assert none autoconnect
+  ansible.builtin.assert:
+    that:
+      - others | length == 0
+    success_msg: "자동 연결되는 유선·브리지 프로필 = {{ mgmt_if }}, {{ mgmt_if }}-uplink 뿐"
+    fail_msg: "자동 연결되는 다른 유선·브리지 프로필: {{ others }}"
+  vars:
+    others: >-
+      {{ ctl_br_conns.stdout_lines
+         | select('match', '^[^:]+:(802-3-ethernet|bridge):yes$')
+         | reject('match', '^(' ~ (mgmt_if | regex_escape) ~ '|' ~ (mgmt_if | regex_escape) ~ '-uplink):')
+         | list }}
+
+# 실제 상태: 물리 NIC 가 br-mgmt 포트이고 STP 가 꺼져 있는지
+- name: "{{ mgmt_if }} runtime | get port and STP"
+  ansible.builtin.shell: >-
+    ip -o link show {{ mgmt_phys_if }};
+    ip -d link show {{ mgmt_if }} | grep -oE 'stp_state [0-9]+'
+  register: ctl_br_runtime
+  changed_when: false
+  failed_when: false
+
+- name: "{{ mgmt_if }} runtime | assert {{ mgmt_phys_if }} attached and STP off"
+  ansible.builtin.assert:
+    that:
+      - ('master ' ~ mgmt_if ~ ' ') in ctl_br_runtime.stdout
+      - "'stp_state 0' in ctl_br_runtime.stdout_lines"
+    success_msg: "{{ mgmt_phys_if }} → {{ mgmt_if }}, stp_state 0"
+    fail_msg: "{{ ctl_br_runtime.stdout_lines }}"
