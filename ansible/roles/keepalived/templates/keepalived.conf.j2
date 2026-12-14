@@ -42,6 +42,10 @@ vrrp_instance NAT_VIP {
         {{ keepalived_vip }}/{{ keepalived_vip_prefix }} dev {{ keepalived_if }}
     }
 
+    track_interface {
+        enp2s0 weight 0
+    }
+
     track_script {
         chk_uplink
     }
