@@ -74,7 +74,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
     │   ├── keepalived.yml          # 컨트롤러 NAT VIP를 keepalived로 관리 (한 대씩, inventory 순서)
     │   ├── nm_unmanaged.yml        # NetworkManager 관리 제외 장치 (99-openstack.conf, 모든 노드, 한 대씩)
     │   ├── veth_neutron.yml        # 컨트롤러 veth-neutron.service (한 대씩), -e veth_neutron_reattach=true 면 다시 붙이기만
-    │   ├── cinder_loop_dio.yml     # cinder_data.img loop direct I/O (cinder-loopback.service 있는 노드만, 한 대씩)
+    │   ├── cinder_loop_dio.yml     # cinder_data.img loop direct I/O (os-cmp1·os-ctl1만 켬, 나머지는 되돌림, 한 대씩)
     │   └── verify.yml              # 네트워크·기본 설정·업링크 감시 상태 점검 (읽기 전용)
     └── roles/
         ├── base/                   # 호스트 기본 설정 (현재 수동 구성 상태를 코드로 표현)
@@ -96,7 +96,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
         ├── nat/                    # MASQUERADE 규칙, netfilter-persistent enable, rules.v4 관리 파일 (reload·iptables-save 안 함)
         ├── veth_neutron/           # veth-neutron.service 유닛(기존 파일 그대로), enable·start, reattach.yml(restart 후 master·UP 확인)
         ├── nm_unmanaged/           # 99-openstack.conf (그룹별 목록, 보호 장치가 걸리면 실패), 바뀌면 nmcli general reload conf
-        ├── cinder_loop_dio/        # cinder-loopback.service drop-in(ExecStartPost)으로 부팅 때 loop DIO=1, 지금 붙은 loop에도 적용·확인
+        ├── cinder_loop_dio/        # 대상 노드: drop-in(ExecStartPost)으로 부팅 때 loop DIO=1 / 그 밖: DIO=0, drop-in 삭제 / 점검
         ├── keepalived/             # NAT VIP VRRP 설정·게이트웨이 점검(포워딩·MASQUERADE·업링크)·Slack 인수 알림, 프로필의 고정 VIP 제거
         ├── verify_base/tasks/      # base 설정 점검: 호스트명·이름 해석, 절전, ufw, 포워딩 파일, chrony 동기화
         ├── verify_uplink/tasks/    # uplink 점검: Wi-Fi 절전·재시도 값, NM 기본 절전 값, watchdog·핑 타이머와 마지막 실행 결과
@@ -236,7 +236,9 @@ ansible-playbook playbooks/cinder_loop_dio.yml -e cinder_loop_dio_apply_now=fals
 - DIO=0이면 loop가 이미지 파일을 페이지 캐시로 거쳐 써서, VM의 flush 한 번이 이미지 파일 전체 fsync(약 16ms)가 됩니다. 12/12·12/17 PG purge 장애에서 standby 리플레이가 이 flush를 기다리며 밀렸습니다.
 - `losetup --direct-io=on`은 재부팅하면 사라집니다. 그래서 유닛에 붙여 부팅 때마다 다시 켭니다. 켜지 못해도 유닛은 실패로 만들지 않고(`-`), 플레이북의 점검에서 잡습니다.
 - 서비스 restart는 하지 않습니다(loop·LVM을 다시 붙이면 VM 디스크가 끊깁니다). 지금 붙은 loop에는 `losetup --direct-io=on`을 바로 겁니다. 켜는 순간 loop 큐를 잠깐 비우므로 02:00 KST daily-pipeline 시간은 피합니다.
-- 유닛이 없는 노드는 건너뜁니다. 마지막 점검에서 loop마다 `/sys/block/<loop>/loop/dio`가 1인지, drop-in이 읽혔는지 확인합니다.
+- 대상은 호스트 이름으로 고정합니다: `roles/cinder_loop_dio/defaults/main.yml`의 `cinder_loop_dio_hosts`(PG standby VM이 있는 os-cmp1, os-ctl1). `cinder-loopback.service`는 5대 모두에 있으므로 유닛 유무로 대상을 고르지 않습니다.
+- 목록에 없는 노드는 같은 플레이북이 되돌립니다: 지금 붙은 loop의 DIO를 0으로, 스크립트와 drop-in을 지우고 `daemon-reload`.
+- 유닛이 없는 노드는 건너뜁니다. 마지막 점검에서 대상 노드는 loop마다 `/sys/block/<loop>/loop/dio`=1·drop-in 읽힘, 그 밖 노드는 dio=0·drop-in 없음을 확인합니다.
 
 ### 컴퓨트 관리망 브리지 (mgmt_bridge)
 
