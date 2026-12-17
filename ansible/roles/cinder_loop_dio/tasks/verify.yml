@@ -1,0 +1,33 @@
+---
+# 대상 노드: loop 마다 dio=1, drop-in 이 읽힘 / 대상 아닌 노드: dio=0, drop-in 없음
+- name: cinder_loop_dio | get loop dio
+  ansible.builtin.shell: |
+    set -eu
+    for dev in $(losetup -l -n -O NAME -j {{ cinder_loop_backing_file }}); do
+      echo "$dev $(cat /sys/block/${dev#/dev/}/loop/dio)"
+    done
+  register: cinder_loop_dio_state
+  changed_when: false
+  check_mode: false
+
+- name: cinder_loop_dio | get drop-in loaded
+  ansible.builtin.command: systemctl show -p DropInPaths --value {{ cinder_loop_unit }}
+  register: cinder_loop_dropin_paths
+  changed_when: false
+  check_mode: false
+
+- name: cinder_loop_dio | assert dio and drop-in match target
+  vars:
+    want_dio: "{{ '1' if cinder_loop_dio_enabled | bool else '0' }}"
+    dropin_loaded: "{{ (cinder_loop_dio_dropin_dir ~ '/10-direct-io.conf') in cinder_loop_dropin_paths.stdout }}"
+  ansible.builtin.assert:
+    that:
+      - cinder_loop_dio_state.stdout_lines | length > 0
+      - cinder_loop_dio_state.stdout_lines | reject('search', ' ' ~ want_dio ~ '$') | list | length == 0
+      - dropin_loaded | bool == cinder_loop_dio_enabled | bool
+    fail_msg: >-
+      대상={{ cinder_loop_dio_enabled }} (DIO {{ want_dio }} 이어야 함) /
+      loop DIO: {{ cinder_loop_dio_state.stdout_lines }} /
+      drop-in: {{ cinder_loop_dropin_paths.stdout | default('') }}
+    quiet: true
+  when: not (ansible_check_mode and cinder_loop_dio_apply_now | bool)

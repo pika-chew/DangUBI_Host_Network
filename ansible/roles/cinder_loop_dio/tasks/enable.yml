@@ -1,0 +1,36 @@
+---
+- name: cinder_loop_dio | script
+  ansible.builtin.template:
+    src: cinder-loop-dio.sh.j2
+    dest: "{{ cinder_loop_dio_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: cinder_loop_dio | drop-in dir
+  ansible.builtin.file:
+    path: "{{ cinder_loop_dio_dropin_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: cinder_loop_dio | drop-in (ExecStartPost)
+  ansible.builtin.template:
+    src: 10-direct-io.conf.j2
+    dest: "{{ cinder_loop_dio_dropin_dir }}/10-direct-io.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: cinder_loop_dio | flush handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: cinder_loop_dio | apply to attached loops now
+  ansible.builtin.command: "{{ cinder_loop_dio_script }}"
+  register: cinder_loop_dio_apply
+  changed_when: cinder_loop_dio_apply.stdout_lines | reject('search', ' 1 -> 1$') | list | length > 0
+  when:
+    - cinder_loop_dio_apply_now | bool
+    - not ansible_check_mode

@@ -1,0 +1,32 @@
+---
+# 대상이 아닌 노드: 이 롤이 만든 것을 지우고 지금 붙은 loop 의 DIO 를 끈다(설치 전 상태).
+- name: cinder_loop_dio | remove drop-in dir
+  ansible.builtin.file:
+    path: "{{ cinder_loop_dio_dropin_dir }}"
+    state: absent
+  notify: Reload systemd
+
+- name: cinder_loop_dio | remove script
+  ansible.builtin.file:
+    path: "{{ cinder_loop_dio_script }}"
+    state: absent
+
+- name: cinder_loop_dio | flush handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: cinder_loop_dio | turn off dio on attached loops now
+  ansible.builtin.shell: |
+    set -eu
+    for dev in $(losetup -l -n -O NAME -j {{ cinder_loop_backing_file }}); do
+      name=${dev#/dev/}
+      before=$(cat /sys/block/"$name"/loop/dio)
+      if [ "$before" != 0 ]; then
+        losetup --direct-io=off "$dev"
+      fi
+      echo "$dev $before -> $(cat /sys/block/"$name"/loop/dio)"
+    done
+  register: cinder_loop_dio_off
+  changed_when: cinder_loop_dio_off.stdout_lines | reject('search', ' 0 -> 0$') | list | length > 0
+  when:
+    - cinder_loop_dio_apply_now | bool
+    - not ansible_check_mode

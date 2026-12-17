@@ -7,6 +7,13 @@
 # DIO=1 이면 페이지 캐시를 거치지 않아 flush 가 장치 flush 하나로 끝난다(12/12 수동 적용 뒤 확인).
 # losetup --direct-io=on 은 재부팅하면 사라지므로 유닛 drop-in 으로 부팅 때마다 다시 켠다.
 
+# DIO 를 켤 노드. PG standby VM 이 이 loop 위에 있는 노드만 넣는다(2026-12-17: PG-1 os-cmp1, PG-3 os-ctl1).
+# 목록에 없는 노드는 원래대로 되돌린다(DIO=0, 스크립트·drop-in 삭제).
+cinder_loop_dio_hosts:
+  - os-cmp1
+  - os-ctl1
+cinder_loop_dio_enabled: "{{ inventory_hostname in cinder_loop_dio_hosts }}"
+
 cinder_loop_backing_file: /var/lib/cinder_data.img
 cinder_loop_unit: cinder-loopback.service
 cinder_loop_dio_script: /usr/local/sbin/cinder-loop-dio
