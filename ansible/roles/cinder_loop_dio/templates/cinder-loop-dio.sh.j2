@@ -1,0 +1,15 @@
+#!/bin/sh
+# Managed by Ansible (roles/cinder_loop_dio)
+# {{ cinder_loop_backing_file }} 에 붙은 loop 마다 direct I/O 를 켠다. 이미 켜져 있으면 건너뛴다.
+# 출력: 장치마다 "<장치> <전> -> <후>" 한 줄. 켜지 못한 장치가 있으면 종료 코드 1.
+set -u
+rc=0
+for dev in $(losetup -l -n -O NAME -j {{ cinder_loop_backing_file }}); do
+  name=${dev#/dev/}
+  before=$(cat /sys/block/"$name"/loop/dio)
+  if [ "$before" != 1 ]; then
+    losetup --direct-io=on "$dev" || rc=1
+  fi
+  echo "$dev $before -> $(cat /sys/block/"$name"/loop/dio)"
+done
+exit $rc

@@ -1,0 +1,16 @@
+# Cinder loopback(cinder_data.img) direct I/O — cinder-loopback.service 가 있는 노드만 (없는 노드는 건너뜀)
+# 미리보기: ansible-playbook playbooks/cinder_loop_dio.yml --check --diff --limit os-cmp1
+# 적용:     ansible-playbook playbooks/cinder_loop_dio.yml
+# 파일만:   ansible-playbook playbooks/cinder_loop_dio.yml -e cinder_loop_dio_apply_now=false   (다음 부팅부터 반영)
+#
+# cinder-loopback.service 에 ExecStartPost drop-in 을 붙여 부팅 때마다 DIO 를 켠다.
+# apply_now 면 지금 붙은 loop 에도 losetup --direct-io=on 을 바로 건다. 서비스 restart 는 하지 않는다.
+# 02:00 KST daily-pipeline 처럼 PG 쓰기가 몰리는 시간에는 돌리지 않는다.
+
+- name: Cinder loopback direct I/O
+  hosts: all
+  gather_facts: false
+  serial: 1
+  order: inventory
+  roles:
+    - cinder_loop_dio

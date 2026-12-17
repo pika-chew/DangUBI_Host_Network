@@ -1,0 +1,17 @@
+---
+# Cinder LVM loopback(cinder_data.img)에 direct I/O 켜기 — cinder-loopback.service 가 있는 노드
+#
+# 왜: 기본값(DIO=0)에서는 loop 가 이미지 파일을 페이지 캐시로 거쳐 쓴다.
+# 그 위 VM(PG standby)이 flush 를 보내면 이미지 파일 전체에 fsync 가 걸려 한 번에 약 16ms 가 든다.
+# 12/12·12/17 purge 장애에서 PG-1(os-cmp1 loop22) 리플레이가 이 flush 를 초당 50회 넘게 기다리며 밀렸다.
+# DIO=1 이면 페이지 캐시를 거치지 않아 flush 가 장치 flush 하나로 끝난다(12/12 수동 적용 뒤 확인).
+# losetup --direct-io=on 은 재부팅하면 사라지므로 유닛 drop-in 으로 부팅 때마다 다시 켠다.
+
+cinder_loop_backing_file: /var/lib/cinder_data.img
+cinder_loop_unit: cinder-loopback.service
+cinder_loop_dio_script: /usr/local/sbin/cinder-loop-dio
+cinder_loop_dio_dropin_dir: "/etc/systemd/system/{{ cinder_loop_unit }}.d"
+
+# true 면 지금 붙어 있는 loop 에도 바로 켠다(재부팅 없이). 켜는 순간 loop 큐를 잠깐 비우므로
+# daily-pipeline(02:00 KST)처럼 쓰기가 몰리는 시간은 피한다.
+cinder_loop_dio_apply_now: true

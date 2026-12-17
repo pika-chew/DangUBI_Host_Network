@@ -1,0 +1,5 @@
+# Managed by Ansible (roles/cinder_loop_dio)
+# loop 를 붙인 뒤 direct I/O 를 켠다. 실패해도 유닛은 실패로 만들지 않는다(앞에 -).
+# 켜졌는지는 playbooks/cinder_loop_dio.yml 의 점검으로 확인한다.
+[Service]
+ExecStartPost=-{{ cinder_loop_dio_script }}
