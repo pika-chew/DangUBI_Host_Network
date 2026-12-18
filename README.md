@@ -74,7 +74,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
     │   ├── keepalived.yml          # 컨트롤러 NAT VIP를 keepalived로 관리 (한 대씩, inventory 순서)
     │   ├── nm_unmanaged.yml        # NetworkManager 관리 제외 장치 (99-openstack.conf, 모든 노드, 한 대씩)
     │   ├── veth_neutron.yml        # 컨트롤러 veth-neutron.service (한 대씩), -e veth_neutron_reattach=true 면 다시 붙이기만
-    │   ├── cinder_loop_dio.yml     # cinder_data.img loop direct I/O (os-cmp1·os-ctl1만 켬, 나머지는 되돌림, 한 대씩)
+    │   ├── cinder_loop_dio.yml     # cinder_data.img loop direct I/O (대상 목록만 켬, 지금은 비어 있어 모두 DIO=0, 한 대씩)
     │   └── verify.yml              # 네트워크·기본 설정·업링크 감시 상태 점검 (읽기 전용)
     └── roles/
         ├── base/                   # 호스트 기본 설정 (현재 수동 구성 상태를 코드로 표현)
@@ -224,7 +224,7 @@ ansible-playbook playbooks/veth_neutron.yml -e veth_neutron_reattach=true --limi
 
 ### Cinder loopback direct I/O (cinder_loop_dio)
 
-`/var/lib/cinder_data.img`를 붙이는 loop(os-cmp1 `loop22`, os-ctl1 `loop16`)에 direct I/O를 켜고, 재부팅해도 유지되게 합니다.
+`/var/lib/cinder_data.img`를 붙이는 loop의 direct I/O(DIO)를 관리합니다. 대상 목록에 있는 노드는 켜고 재부팅해도 유지되게 하며, 목록에 없는 노드는 끕니다. **지금은 목록이 비어 있어 모든 노드가 DIO=0입니다.**
 
 ```bash
 ansible-playbook playbooks/cinder_loop_dio.yml --check --diff --limit os-cmp1               # 미리보기
@@ -236,7 +236,12 @@ ansible-playbook playbooks/cinder_loop_dio.yml -e cinder_loop_dio_apply_now=fals
 - DIO=0이면 loop가 이미지 파일을 페이지 캐시로 거쳐 써서, VM의 flush 한 번이 이미지 파일 전체 fsync(약 16ms)가 됩니다. 12/12·12/17 PG purge 장애에서 standby 리플레이가 이 flush를 기다리며 밀렸습니다.
 - `losetup --direct-io=on`은 재부팅하면 사라집니다. 그래서 유닛에 붙여 부팅 때마다 다시 켭니다. 켜지 못해도 유닛은 실패로 만들지 않고(`-`), 플레이북의 점검에서 잡습니다.
 - 서비스 restart는 하지 않습니다(loop·LVM을 다시 붙이면 VM 디스크가 끊깁니다). 지금 붙은 loop에는 `losetup --direct-io=on`을 바로 겁니다. 켜는 순간 loop 큐를 잠깐 비우므로 02:00 KST daily-pipeline 시간은 피합니다.
-- 대상은 호스트 이름으로 고정합니다: `roles/cinder_loop_dio/defaults/main.yml`의 `cinder_loop_dio_hosts`(PG standby VM이 있는 os-cmp1, os-ctl1). `cinder-loopback.service`는 5대 모두에 있으므로 유닛 유무로 대상을 고르지 않습니다.
+- 대상은 호스트 이름으로 고정합니다: `roles/cinder_loop_dio/defaults/main.yml`의 `cinder_loop_dio_hosts`. 12/17에 os-cmp1, os-ctl1을 넣었다가 12/18에 비웠습니다. `cinder-loopback.service`는 5대 모두에 있으므로 유닛 유무로 대상을 고르지 않습니다.
+- 비운 이유(12/18 02:00 daily purge 측정):
+  - flush는 싸졌습니다(os-ctl1 loop16 14.8→11.1ms).
+  - 대신 write 1회가 NVMe 지연을 그대로 기다리게 됐습니다(0.30→8.4ms). loop 앞 dm-thin에 평균 1,340건이 줄 서서, dm 지연이 0.66ms에서 190ms가 됐습니다.
+  - 같은 시각 DIO=0인 os-cmp2는 1.26ms였습니다.
+  - shared_buffers 1GB·bgwriter 상향으로 flush 횟수 자체가 3~4배 줄어 DIO의 이득이 작아졌습니다.
 - 목록에 없는 노드는 같은 플레이북이 되돌립니다: 지금 붙은 loop의 DIO를 0으로, 스크립트와 drop-in을 지우고 `daemon-reload`.
 - 유닛이 없는 노드는 건너뜁니다. 마지막 점검에서 대상 노드는 loop마다 `/sys/block/<loop>/loop/dio`=1·drop-in 읽힘, 그 밖 노드는 dio=0·drop-in 없음을 확인합니다.
 
