@@ -1,4 +1,4 @@
-# Cinder loopback(cinder_data.img) direct I/O — 대상은 roles/cinder_loop_dio/defaults 의 cinder_loop_dio_hosts (os-cmp1, os-ctl1)
+# Cinder loopback(cinder_data.img) direct I/O — 대상은 roles/cinder_loop_dio/defaults 의 cinder_loop_dio_hosts (지금은 비어 있음: 모든 노드 DIO=0)
 # 목록에 없는 노드는 되돌린다(DIO=0, 스크립트·drop-in 삭제). cinder-loopback.service 가 없는 노드는 건너뜀.
 # 미리보기: ansible-playbook playbooks/cinder_loop_dio.yml --check --diff --limit os-cmp1
 # 적용:     ansible-playbook playbooks/cinder_loop_dio.yml

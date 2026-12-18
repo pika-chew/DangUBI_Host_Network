@@ -1,17 +1,26 @@
 ---
-# Cinder LVM loopback(cinder_data.img)에 direct I/O 켜기 — cinder-loopback.service 가 있는 노드
+# Cinder LVM loopback(cinder_data.img) direct I/O 관리 — cinder-loopback.service 가 있는 노드
+# 지금은 모든 노드에서 끈다(cinder_loop_dio_hosts: []). 켰던 이유와 끈 이유를 아래에 남긴다.
 #
+# [켰던 이유]
 # 왜: 기본값(DIO=0)에서는 loop 가 이미지 파일을 페이지 캐시로 거쳐 쓴다.
 # 그 위 VM(PG standby)이 flush 를 보내면 이미지 파일 전체에 fsync 가 걸려 한 번에 약 16ms 가 든다.
 # 12/12·12/17 purge 장애에서 PG-1(os-cmp1 loop22) 리플레이가 이 flush 를 초당 50회 넘게 기다리며 밀렸다.
 # DIO=1 이면 페이지 캐시를 거치지 않아 flush 가 장치 flush 하나로 끝난다(12/12 수동 적용 뒤 확인).
 # losetup --direct-io=on 은 재부팅하면 사라지므로 유닛 drop-in 으로 부팅 때마다 다시 켠다.
+#
+# [끈 이유] 2026-12-18 02:00 daily purge 측정(eBPF·diskstats, 12/17 DIO=0 재현과 비교)
+# - flush 1회는 싸졌다: os-ctl1 loop16 14.8 → 11.1ms, os-cmp1 loop22 14.3 → 7.8ms
+# - 대신 write 1회가 NVMe 지연을 그대로 기다린다: loop16 0.30 → 8.4ms
+#   loop 가 동시에 약 21건만 처리해 그 위 dm-thin 에 평균 1,340건이 줄 섰다(dm-4 평균 지연 0.66 → 190ms).
+#   같은 시각 DIO=0 인 os-cmp2 dm-4 는 1.26ms.
+# - 페이지 캐시는 flush 를 비싸게 만들지만, 작은 쓰기를 모아 NVMe 로 보내는 쓰기 버퍼이기도 했다.
+#   shared_buffers 1GB·bgwriter 상향(DangUBI_GitOps #122)으로 flush 횟수가 3~4배 줄어 DIO 의 이득은 작아졌다.
+# 다시 켜려면 이미지 파일의 sparse·조각화, loop 섹터 크기(512)부터 확인한다(ext4 direct I/O 직렬화 의심).
 
-# DIO 를 켤 노드. PG standby VM 이 이 loop 위에 있는 노드만 넣는다(2026-12-17: PG-1 os-cmp1, PG-3 os-ctl1).
-# 목록에 없는 노드는 원래대로 되돌린다(DIO=0, 스크립트·drop-in 삭제).
-cinder_loop_dio_hosts:
-  - os-cmp1
-  - os-ctl1
+# DIO 를 켤 노드(호스트 이름). 비어 있으면 모든 노드를 되돌린다(DIO=0, 스크립트·drop-in 삭제).
+# 2026-12-17 에 os-cmp1·os-ctl1 을 넣었다가 2026-12-18 측정 뒤 비웠다(위 [끈 이유]).
+cinder_loop_dio_hosts: []
 cinder_loop_dio_enabled: "{{ inventory_hostname in cinder_loop_dio_hosts }}"
 
 cinder_loop_backing_file: /var/lib/cinder_data.img
