@@ -74,6 +74,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
     │   ├── keepalived.yml          # 컨트롤러 NAT VIP를 keepalived로 관리 (한 대씩, inventory 순서)
     │   ├── nm_unmanaged.yml        # NetworkManager 관리 제외 장치 (99-openstack.conf, 모든 노드, 한 대씩)
     │   ├── veth_neutron.yml        # 컨트롤러 veth-neutron.service (한 대씩), -e veth_neutron_reattach=true 면 다시 붙이기만
+    │   ├── cinder_loop_dio.yml     # cinder_data.img loop direct I/O (대상 목록만 켬, 지금은 비어 있어 모두 DIO=0, 한 대씩)
     │   └── verify.yml              # 네트워크·기본 설정·업링크 감시 상태 점검 (읽기 전용)
     └── roles/
         ├── base/                   # 호스트 기본 설정 (현재 수동 구성 상태를 코드로 표현)
@@ -95,6 +96,7 @@ SSH 접속 주소(`ansible_host`)와 계정(`ansible_user`)은 커밋하지 않�
         ├── nat/                    # MASQUERADE 규칙, netfilter-persistent enable, rules.v4 관리 파일 (reload·iptables-save 안 함)
         ├── veth_neutron/           # veth-neutron.service 유닛(기존 파일 그대로), enable·start, reattach.yml(restart 후 master·UP 확인)
         ├── nm_unmanaged/           # 99-openstack.conf (그룹별 목록, 보호 장치가 걸리면 실패), 바뀌면 nmcli general reload conf
+        ├── cinder_loop_dio/        # 대상 노드: drop-in(ExecStartPost)으로 부팅 때 loop DIO=1 / 그 밖: DIO=0, drop-in 삭제 / 점검
         ├── keepalived/             # NAT VIP VRRP 설정·게이트웨이 점검(포워딩·MASQUERADE·업링크)·Slack 인수 알림, 프로필의 고정 VIP 제거
         ├── verify_base/tasks/      # base 설정 점검: 호스트명·이름 해석, 절전, ufw, 포워딩 파일, chrony 동기화
         ├── verify_uplink/tasks/    # uplink 점검: Wi-Fi 절전·재시도 값, NM 기본 절전 값, watchdog·핑 타이머와 마지막 실행 결과
@@ -219,6 +221,29 @@ ansible-playbook playbooks/veth_neutron.yml -e veth_neutron_reattach=true --limi
 - 유닛 파일이 바뀐 노드만 `daemon-reload` 후 restart합니다.
 - br-mgmt를 다시 활성화하면 브리지가 새로 만들어지면서 `veth-host`가 포트에서 빠질 수 있습니다. 이때는 `reattach.yml`(restart 후 master br-mgmt·양쪽 UP을 assert)을 씁니다. br-mgmt 프로필 작업에서 `include_role: name=veth_neutron tasks_from=reattach.yml`로 부릅니다.
 - `veth-neutron`의 OVS `br-ex` 연결은 Kolla OVS가 맡습니다. verify가 `docker exec openvswitch_vswitchd ovs-vsctl port-to-br veth-neutron`으로 확인합니다.
+
+### Cinder loopback direct I/O (cinder_loop_dio)
+
+`/var/lib/cinder_data.img`를 붙이는 loop의 direct I/O(DIO)를 관리합니다. 대상 목록에 있는 노드는 켜고 재부팅해도 유지되게 하며, 목록에 없는 노드는 끕니다. **지금은 목록이 비어 있어 모든 노드가 DIO=0입니다.**
+
+```bash
+ansible-playbook playbooks/cinder_loop_dio.yml --check --diff --limit os-cmp1               # 미리보기
+ansible-playbook playbooks/cinder_loop_dio.yml                                              # 적용 (serial 1)
+ansible-playbook playbooks/cinder_loop_dio.yml -e cinder_loop_dio_apply_now=false           # 파일만, 다음 부팅부터
+```
+
+- loop는 손으로 만든 `cinder-loopback.service`가 붙입니다. 이 유닛은 그대로 두고 `cinder-loopback.service.d/10-direct-io.conf` drop-in의 `ExecStartPost`로 `/usr/local/sbin/cinder-loop-dio`를 실행합니다.
+- DIO=0이면 loop가 이미지 파일을 페이지 캐시로 거쳐 써서, VM의 flush 한 번이 이미지 파일 전체 fsync(약 16ms)가 됩니다. 12/12·12/17 PG purge 장애에서 standby 리플레이가 이 flush를 기다리며 밀렸습니다.
+- `losetup --direct-io=on`은 재부팅하면 사라집니다. 그래서 유닛에 붙여 부팅 때마다 다시 켭니다. 켜지 못해도 유닛은 실패로 만들지 않고(`-`), 플레이북의 점검에서 잡습니다.
+- 서비스 restart는 하지 않습니다(loop·LVM을 다시 붙이면 VM 디스크가 끊깁니다). 지금 붙은 loop에는 `losetup --direct-io=on`을 바로 겁니다. 켜는 순간 loop 큐를 잠깐 비우므로 02:00 KST daily-pipeline 시간은 피합니다.
+- 대상은 호스트 이름으로 고정합니다: `roles/cinder_loop_dio/defaults/main.yml`의 `cinder_loop_dio_hosts`. 12/17에 os-cmp1, os-ctl1을 넣었다가 12/18에 비웠습니다. `cinder-loopback.service`는 5대 모두에 있으므로 유닛 유무로 대상을 고르지 않습니다.
+- 비운 이유(12/18 02:00 daily purge 측정):
+  - flush는 싸졌습니다(os-ctl1 loop16 14.8→11.1ms).
+  - 대신 write 1회가 NVMe 지연을 그대로 기다리게 됐습니다(0.30→8.4ms). loop 앞 dm-thin에 평균 1,340건이 줄 서서, dm 지연이 0.66ms에서 190ms가 됐습니다.
+  - 같은 시각 DIO=0인 os-cmp2는 1.26ms였습니다.
+  - shared_buffers 1GB·bgwriter 상향으로 flush 횟수 자체가 3~4배 줄어 DIO의 이득이 작아졌습니다.
+- 목록에 없는 노드는 같은 플레이북이 되돌립니다: 지금 붙은 loop의 DIO를 0으로, 스크립트와 drop-in을 지우고 `daemon-reload`.
+- 유닛이 없는 노드는 건너뜁니다. 마지막 점검에서 대상 노드는 loop마다 `/sys/block/<loop>/loop/dio`=1·drop-in 읽힘, 그 밖 노드는 dio=0·drop-in 없음을 확인합니다.
 
 ### 컴퓨트 관리망 브리지 (mgmt_bridge)
 

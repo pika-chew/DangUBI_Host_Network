@@ -1,0 +1,6 @@
+---
+# 유닛 정의만 다시 읽는다. cinder-loopback.service 는 restart 하지 않는다(loop·LVM 을 다시 붙이게 됨).
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: not ansible_check_mode

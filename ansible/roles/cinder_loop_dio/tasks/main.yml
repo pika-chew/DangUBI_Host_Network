@@ -1,0 +1,24 @@
+---
+# 순서: 유닛 있는 노드인지 확인 → 대상이면 enable.yml, 아니면 disable.yml → 점검
+# 대상은 defaults 의 cinder_loop_dio_hosts (호스트 이름으로 고정). 유닛만 있다고 켜지 않는다.
+# 🚨 cinder-loopback.service 는 restart 하지 않는다. loop·LVM 을 다시 붙이면 그 위 VM 디스크가 끊긴다.
+
+- name: cinder_loop_dio | get unit file
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/{{ cinder_loop_unit }}"
+  register: cinder_loop_unit_stat
+
+- name: cinder_loop_dio | skip nodes without {{ cinder_loop_unit }}
+  ansible.builtin.meta: end_host
+  when: not cinder_loop_unit_stat.stat.exists
+
+- name: cinder_loop_dio | enable (DIO=1, drop-in)
+  ansible.builtin.import_tasks: enable.yml
+  when: cinder_loop_dio_enabled | bool
+
+- name: cinder_loop_dio | disable (DIO=0, remove drop-in)
+  ansible.builtin.import_tasks: disable.yml
+  when: not cinder_loop_dio_enabled | bool
+
+- name: cinder_loop_dio | verify
+  ansible.builtin.import_tasks: verify.yml
